@@ -1,0 +1,855 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" id="metaThemeColor" content="#EDE7DC">
+  <title>BabyFlow | Rotina do bebê</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="layout">
+    <div class="overlay" id="menuOverlay"></div>
+
+    <!-- Barra Lateral -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-topo">
+        <div class="logo-area">
+          <span class="logo-icone" data-icon="nuvem"></span>
+          <div>
+            <span class="marca">BABYFLOW</span>
+            <small id="sidebarNomeBebe">Rotina do bebê</small>
+          </div>
+        </div>
+        <button type="button" class="btn-fechar-menu" id="btnFecharMenu" title="Fechar menu">×</button>
+      </div>
+
+      <nav class="menu-nav">
+        <span class="menu-grupo">ROTINA &amp; DADOS</span>
+        <button type="button" class="menu-item ativo" data-pagina="rotina">
+          <span class="nav-ico" data-icon="casa"></span> Rotina de Hoje
+        </button>
+        <button type="button" class="menu-item" data-pagina="resumos">
+          <span class="nav-ico" data-icon="grafico"></span> Resumos &amp; Evolução
+        </button>
+        <button type="button" class="menu-item" data-pagina="agenda">
+          <span class="nav-ico" data-icon="calendario"></span> Agenda &amp; Calendário
+        </button>
+        <button type="button" class="menu-item" data-pagina="saude">
+          <span class="nav-ico" data-icon="coracao"></span> Saúde &amp; Crescimento
+        </button>
+
+        <span class="menu-grupo">CONEXÕES</span>
+        <button type="button" class="menu-item" data-pagina="whatsapp">
+          <span class="nav-ico" data-icon="mensagem"></span> WhatsApp
+        </button>
+      </nav>
+
+      <div class="sidebar-rodape">
+        <button type="button" class="menu-item btn-tema-sidebar" id="btnTemaSidebar">
+          <span class="nav-ico" id="iconeTemaSidebar"></span>
+          <span id="textoTemaSidebar">Modo Noturno</span>
+        </button>
+        <button type="button" class="menu-item" data-pagina="config">
+          <span class="nav-ico" data-icon="engrenagem"></span> Configurações
+        </button>
+      </div>
+    </aside>
+
+    <!-- Painel Lateral de Notificações (Sino) -->
+    <aside class="painel-notificacoes" id="painelNotificacoes" aria-hidden="true">
+      <div class="notif-topo">
+        <div>
+          <span class="marca">CENTRAL INTELIGENTE</span>
+          <h3>Avisos &amp; Sugestões</h3>
+        </div>
+        <button type="button" class="btn-fechar-notif" id="btnFecharNotif" title="Fechar avisos">×</button>
+      </div>
+
+      <div class="notif-subbarra">
+        <small id="notifResumoQtd">Analisando rotina de hoje...</small>
+        <button type="button" class="btn-restaurar-notif" id="btnRestaurarNotif" style="display:none;">Rever dispensados</button>
+      </div>
+
+      <div class="notif-lista" id="listaNotificacoes"></div>
+    </aside>
+
+    <!-- Painel Lateral de Clima & Previsão (Nuvem) -->
+    <aside class="painel-notificacoes" id="painelClima" aria-hidden="true">
+      <div class="notif-topo">
+        <div>
+          <span class="marca">PREVISÃO DO TEMPO</span>
+          <h3 id="climaTituloCidade">Clima &amp; Passeio</h3>
+        </div>
+        <button type="button" class="btn-fechar-notif" id="btnFecharClima" title="Fechar clima">×</button>
+      </div>
+
+      <div class="notif-subbarra">
+        <small id="climaSubLocal">Baseado na sua cidade em Configurações</small>
+        <button type="button" class="btn-restaurar-notif" onclick="navegarPara('config')">Alterar cidade</button>
+      </div>
+
+      <div class="notif-lista" id="conteudoPainelClima"></div>
+    </aside>
+
+    <!-- Modal Rápido de Novo Evento na Agenda -->
+    <div class="modal-backdrop" id="modalEventoBackdrop" style="display:none;">
+      <div class="modal-evento-card" role="dialog" aria-modal="true" aria-labelledby="modalEventoTitulo">
+        <div class="modal-evento-topo">
+          <div>
+            <span class="marca">NOVO COMPROMISSO</span>
+            <h3 id="modalEventoTitulo">Agendar na agenda</h3>
+          </div>
+          <button type="button" class="btn-fechar-notif" id="btnFecharModalEvento" title="Fechar">×</button>
+        </div>
+
+        <form id="formCompromisso" class="modal-evento-form">
+          <div class="grid-form-agenda">
+            <div class="campo-config">
+              <label for="agQuem">Para quem é:</label>
+              <select id="agQuem">
+                <option value="bebe">Bebê</option>
+                <option value="mamae">Mamãe</option>
+              </select>
+            </div>
+
+            <div class="campo-config">
+              <label for="agData">Data:</label>
+              <input type="date" id="agData" required>
+            </div>
+
+            <div class="campo-config">
+              <label for="agHora">Horário (opcional):</label>
+              <input type="time" id="agHora">
+            </div>
+
+            <div class="campo-config">
+              <label for="agRepeticao">Repetição:</label>
+              <select id="agRepeticao">
+                <option value="unico">Apenas uma vez</option>
+                <option value="semanal">Toda semana (semanal)</option>
+                <option value="mensal">Todo mês (mensal)</option>
+                <option value="anual">Todo ano (anual)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="campo-config">
+            <label for="agTitulo">O que é o compromisso?</label>
+            <input type="text" id="agTitulo" placeholder="Ex: Consulta pediatra, Vacina 2 meses, Exame, Cabeleireiro..." required>
+          </div>
+
+          <div class="campo-config">
+            <label for="agObs">Detalhes ou local (opcional):</label>
+            <input type="text" id="agObs" placeholder="Ex: Clínica Santa Clara, levar carteirinha de vacinação...">
+          </div>
+
+          <div class="modal-evento-rodape">
+            <button type="button" class="btn-copiar" id="btnCancelarModalEvento">Cancelar</button>
+            <button type="submit" class="btn-criar-evento">+ Salvar evento</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Conteúdo Principal -->
+    <div class="conteudo-principal">
+      <header class="topbar-mobile">
+        <button type="button" class="btn-hamburguer" id="btnAbrirMenu" aria-label="Abrir menu" data-icon="menu"></button>
+        <span class="marca">BABYFLOW</span>
+        <div class="topbar-mobile-acoes">
+          <button type="button" class="btn-clima-mobile" id="btnClimaMobile" aria-label="Ver clima" title="Previsão do tempo">
+            <span id="iconeClimaMobile" data-icon="nuvem"></span>
+            <span id="tempClimaMobile" class="clima-temp-mini">--°</span>
+          </button>
+          <button type="button" class="btn-sino-header" id="btnSinoMobile" aria-label="Notificações" title="Avisos e lembretes">
+            <span data-icon="sino"></span>
+            <span class="sino-badge" id="badgeSinoMobile" style="display:none;">0</span>
+          </button>
+          <button type="button" class="btn-tema-mobile" id="btnTemaMobile" aria-label="Alternar tema" title="Alternar tema"></button>
+        </div>
+      </header>
+
+      <main class="app" id="mainAppContainer">
+        <!-- PÁGINA 1: ROTINA DE HOJE -->
+        <div class="pagina ativa" id="pagina-rotina">
+          <header class="topo">
+            <div>
+              <span class="marca">ROTINA DIÁRIA</span>
+              <h1 id="saudacaoTopo">Olá, mamãe! <span class="coracao-inline" data-icon="coracao"></span></h1>
+              <p id="subtituloDataHoje">Acompanhamento inteligente do dia.</p>
+            </div>
+            <div class="topo-direita">
+              <button type="button" class="btn-sino-desktop" id="btnSinoDesktop" aria-label="Abrir notificações" title="Avisos e sugestões do dia">
+                <span data-icon="sino"></span>
+                <span class="sino-badge" id="badgeSinoDesktop" style="display:none;">0</span>
+              </button>
+              <button type="button" class="btn-clima-avatar" id="btnClimaDesktop" aria-label="Abrir previsão do tempo" title="Ver clima e previsão">
+                <span id="iconeClimaDesktop" data-icon="nuvem"></span>
+                <span id="tempClimaDesktop" class="clima-pill-temp">--°</span>
+              </button>
+            </div>
+          </header>
+
+          <section class="previsao-card" id="painelPrevisao">
+            <div class="previsao-topo">
+              <span class="etiqueta">STATUS E PREVISÃO AGORA</span>
+              <span class="badge-status" id="statusAtual">Aguardando 1º registro</span>
+            </div>
+            <h3 id="tituloPrevisao">Registre o primeiro momento do dia</h3>
+            <p id="detalhePrevisao">Toque em "Acordou", "Dormiu" ou "Mamou" abaixo para o aplicativo calcular a próxima janela de sono e mamada.</p>
+            <div class="previsao-grade">
+              <div class="previsao-item">
+                <small><span class="mini-ico" data-icon="soneca"></span> Próxima soneca / despertar</small>
+                <strong id="prevSono">--:--</strong>
+              </div>
+              <div class="previsao-item">
+                <small><span class="mini-ico" data-icon="mamadeira"></span> Próxima mamada prevista</small>
+                <strong id="prevMamada">--:--</strong>
+              </div>
+            </div>
+          </section>
+
+          <!-- Mini-Resumo Rápido de Hoje + Média 7d -->
+          <section class="mini-resumo-hoje">
+            <div class="mini-resumo-item">
+              <span class="mini-resumo-ico" data-icon="mamadeira"></span>
+              <div>
+                <strong id="hojeMamadas">0</strong>
+                <small>Mamadas hoje</small>
+                <span class="mini-media-tag" id="hojeMediaMamadas">Média 7d: --</span>
+              </div>
+            </div>
+            <div class="mini-resumo-item">
+              <span class="mini-resumo-ico" data-icon="lua"></span>
+              <div>
+                <strong id="hojeSono">0 min</strong>
+                <small id="hojeSonoQtd">0 sonos hoje</small>
+                <span class="mini-media-tag" id="hojeMediaSono">Média 7d: --</span>
+              </div>
+            </div>
+            <div class="mini-resumo-item">
+              <span class="mini-resumo-ico" data-icon="fralda"></span>
+              <div>
+                <strong id="hojeFraldas">0</strong>
+                <small>Fraldas hoje</small>
+                <span class="mini-media-tag" id="hojeMediaFraldas">Média 7d: --</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- Barra Compacta de Vitaminas & Remédios Diários (1 toque) -->
+          <section class="vitaminas-inline-card" id="secaoVitaminasHoje">
+            <div class="vit-inline-topo">
+              <span class="etiqueta"><span class="mini-ico" data-icon="capsula"></span> VITAMINAS DE HOJE</span>
+              <button type="button" class="btn-vit-add-toggle" id="btnToggleAddVitamina" title="Adicionar vitamina ou remédio diário">+ Adicionar</button>
+            </div>
+            <div class="vit-chips-lista" id="listaRemediosRapida"></div>
+            <div class="vit-add-form" id="boxAddVitaminaRapida" style="display:none;">
+              <input type="text" id="novoRemedioNome" placeholder="Ex: Vitamina D (2 gotas), Ferro...">
+              <button type="button" class="btn-salvar-hora" id="btnAddRemedio">Salvar</button>
+            </div>
+          </section>
+
+          <section class="lembrete-agenda-box" id="boxLembreteAgenda" style="display:none;">
+            <div>
+              <span class="etiqueta"><span class="mini-ico" data-icon="calendario"></span> LEMBRETE DA AGENDA</span>
+              <p id="textoLembreteAgenda"></p>
+            </div>
+            <button type="button" class="btn-ver-agenda" onclick="navegarPara('agenda')">Ver agenda</button>
+          </section>
+
+          <section class="secao">
+            <div class="titulo-secao">
+              <div>
+                <h2>Cronômetro ao vivo</h2>
+                <p>Acompanhe a duração exata da mamada ou do sono (e onde está dormindo).</p>
+              </div>
+            </div>
+
+            <div id="cronometroAtivo" class="cronometro-box ativo" style="display:none;">
+              <div>
+                <span class="etiqueta" id="cronoTipoLabel">CRONÔMETRO EM ANDAMENTO</span>
+                <div class="crono-tempo" id="cronoDisplay">00:00</div>
+                <small id="cronoInicioInfo">Iniciado às --:--</small>
+                <div id="cronoMamaContainer" class="crono-mama-box" style="display:none;"></div>
+              </div>
+              <div class="crono-botoes">
+                <button type="button" class="btn-finalizar" id="btnFinalizarCrono">
+                  <span class="mini-ico" data-icon="check"></span> Concluir e Salvar
+                </button>
+                <button type="button" class="btn-cancelar-crono" id="btnCancelarCrono">Cancelar</button>
+              </div>
+            </div>
+
+            <div id="cronometroInativo" class="cronometro-iniciar-grid">
+              <button type="button" class="btn-start" id="btnStartMamada">
+                <span class="start-ico" data-icon="mamadeira"></span>
+                <div>
+                  <strong>Iniciar Mamada</strong>
+                  <small id="sugestaoMama">Última: ainda não registrada</small>
+                </div>
+              </button>
+              <button type="button" class="btn-start" id="btnStartSoneca">
+                <span class="start-ico" data-icon="soneca"></span>
+                <div>
+                  <strong>Iniciar Sono</strong>
+                  <small>Cronometrar tempo dormindo</small>
+                </div>
+              </button>
+            </div>
+          </section>
+
+          <section class="secao">
+            <div class="titulo-secao">
+              <div>
+                <h2>Registrar acontecimento</h2>
+                <p>Ajuste horário, mama ou local do sono se quiser antes de tocar.</p>
+              </div>
+            </div>
+
+            <div class="barra-horario">
+              <div class="linha-inputs">
+                <div class="campo-hora">
+                  <label for="horaManual">Horário:</label>
+                  <input type="time" id="horaManual">
+                </div>
+                <div class="campo-hora">
+                  <label for="mamaManual">Mama / Local:</label>
+                  <select id="mamaManual">
+                    <option value="">Não informar</option>
+                    <optgroup label="Amamentação">
+                      <option value="Mama Esquerda">Mama Esquerda</option>
+                      <option value="Mama Direita">Mama Direita</option>
+                      <option value="Ambas as mamas">Ambas as mamas</option>
+                      <option value="Mamadeira">Mamadeira</option>
+                    </optgroup>
+                    <optgroup label="Onde dormiu">
+                      <option value="No colo">No colo</option>
+                      <option value="No ninho">No ninho</option>
+                      <option value="No berço">No berço</option>
+                      <option value="No carrinho">No carrinho</option>
+                    </optgroup>
+                  </select>
+                </div>
+                <input type="number" id="mlManual" class="input-ml" placeholder="ml (opc.)" min="1" max="500">
+              </div>
+              <input type="text" id="obsManual" placeholder="Observação rápida (opcional)...">
+              <div class="tags-rapidas-obs" id="tagsRapidasObs">
+                <button type="button" class="tag-obs-btn" onclick="adicionarTagObs('Mamou bem')">Mamou bem</button>
+                <button type="button" class="tag-obs-btn" onclick="adicionarTagObs('Arrotou')">Arrotou</button>
+                <button type="button" class="tag-obs-btn" onclick="adicionarTagObs('Golfou')">Golfou</button>
+                <button type="button" class="tag-obs-btn" onclick="adicionarTagObs('Cólica')">Cólica</button>
+                <button type="button" class="tag-obs-btn" onclick="adicionarTagObs('Irritado')">Irritado</button>
+                <button type="button" class="tag-obs-btn" onclick="adicionarTagObs('Calmo')">Calmo</button>
+                <button type="button" class="tag-obs-btn" onclick="adicionarTagObs('Pomada preventiva')">Pomada</button>
+              </div>
+            </div>
+
+            <div class="acoes">
+              <button type="button" class="acao" data-evento="Mamou">
+                <span class="acao-ico" data-icon="mamadeira"></span><strong>Mamou</strong>
+              </button>
+              <button type="button" class="acao" data-evento="Dormiu">
+                <span class="acao-ico" data-icon="lua"></span><strong>Dormiu</strong>
+              </button>
+              <button type="button" class="acao" data-evento="Acordou">
+                <span class="acao-ico" data-icon="sol"></span><strong>Acordou</strong>
+              </button>
+              <button type="button" class="acao" id="btnAcaoNinho">
+                <span class="acao-ico" data-icon="ninho"></span><strong>No ninho</strong>
+              </button>
+              <button type="button" class="acao" data-evento="Xixi">
+                <span class="acao-ico" data-icon="gota"></span><strong>Xixi</strong>
+              </button>
+              <button type="button" class="acao" data-evento="Cocô">
+                <span class="acao-ico" data-icon="fralda"></span><strong>Cocô</strong>
+              </button>
+              <button type="button" class="acao" data-evento="Xixi + Cocô">
+                <span class="acao-ico" data-icon="fraldaDupla"></span><strong>Xixi + Cocô</strong>
+              </button>
+              <button type="button" class="acao" data-evento="Banho">
+                <span class="acao-ico" data-icon="banho"></span><strong>Banho</strong>
+              </button>
+              <button type="button" class="acao" data-evento="Temperatura / Remédio">
+                <span class="acao-ico" data-icon="termometro"></span><strong>Temperatura / Remédio</strong>
+              </button>
+            </div>
+
+            <!-- Sub-opções rápidas para "No ninho" -->
+            <div id="boxOpcoesNinho" class="ninho-opcoes-box" style="display:none;">
+              <span>Como ele está no ninho agora?</span>
+              <div class="ninho-opcoes-botoes">
+                <button type="button" class="btn-ninho-estado" onclick="registrarNinho('Acordado')">Acordado</button>
+                <button type="button" class="btn-ninho-estado" onclick="registrarNinho('Dormindo')">Dormindo</button>
+                <button type="button" class="btn-cancelar-hora" title="Fechar" onclick="fecharOpcoesNinho()">×</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="secao">
+            <div class="titulo-secao">
+              <div>
+                <h2>Linha do tempo de hoje</h2>
+                <p>Toque no horário ou no lápis para editar qualquer registro.</p>
+              </div>
+              <button type="button" class="limpar" id="limparHistorico">Limpar tudo</button>
+            </div>
+            <div id="historicoHoje" class="historico"></div>
+          </section>
+        </div>
+
+        <!-- PÁGINA 2: RESUMOS E HISTÓRICO POR DATA -->
+        <div class="pagina" id="pagina-resumos">
+          <header class="topo">
+            <div>
+              <span class="marca">ANÁLISE &amp; MÉDIAS</span>
+              <h1>Resumos &amp; Evolução</h1>
+              <p>Acompanhe médias semanais, gráficos e o histórico de dias anteriores.</p>
+            </div>
+          </header>
+
+          <!-- Gráficos Visuais dos Últimos 7 Dias -->
+          <section class="secao">
+            <div class="titulo-secao">
+              <div>
+                <h2>Evolução dos últimos 7 dias</h2>
+                <p>Comparativo visual de sono total, mamadas e trocas de fralda.</p>
+              </div>
+            </div>
+            <div class="graficos-semana-grid" id="graficosSemanaContainer"></div>
+          </section>
+
+          <section class="data-card">
+            <div>
+              <span class="etiqueta">PERÍODO SELECIONADO</span>
+              <div class="nav-data">
+                <button type="button" id="diaAnterior" class="btn-dia" title="Dia anterior">‹</button>
+                <h2 id="dataHoje">Hoje</h2>
+                <button type="button" id="diaProximo" class="btn-dia" title="Próximo dia">›</button>
+                <button type="button" id="voltarHoje" class="btn-hoje" style="display:none;">Hoje</button>
+              </div>
+            </div>
+            <button type="button" id="btnCopiarResumo" class="btn-copiar">
+              <span class="mini-ico" data-icon="copiar"></span> Copiar resumo
+            </button>
+          </section>
+
+          <section class="secao">
+            <div class="resumos">
+              <div class="resumo">
+                <span class="resumo-ico" data-icon="mamadeira"></span>
+                <strong id="totalMamadas">0</strong>
+                <small>Mamadas no dia</small>
+                <span class="resumo-media-pill" id="mediaSemMamadas">Média 7d: --</span>
+              </div>
+              <div class="resumo">
+                <span class="resumo-ico" data-icon="lua"></span>
+                <strong id="totalSono">0</strong>
+                <small id="tempoSonoTotal">0 min de sono</small>
+                <span class="resumo-media-pill" id="mediaSemSono">Média 7d: --</span>
+              </div>
+              <div class="resumo">
+                <span class="resumo-ico" data-icon="fralda"></span>
+                <strong id="totalFraldas">0</strong>
+                <small>Fraldas trocadas</small>
+                <span class="resumo-media-pill" id="mediaSemFraldas">Média 7d: --</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- Botão Recolhível Opcional para Detalhes da Data -->
+          <section class="secao">
+            <button type="button" class="btn-toggle-detalhes-dia" id="btnToggleDetalhesDia">
+              <span>Ver registros detalhados desta data (<strong id="qtdRegistrosDataLabel">0</strong>)</span>
+              <span id="setaDetalhesDia">▾</span>
+            </button>
+            <div id="boxDetalhesDiaOpcional" style="display:none; margin-top:12px;">
+              <div id="historicoData" class="historico"></div>
+            </div>
+          </section>
+        </div>
+
+        <!-- PÁGINA 3: AGENDA & CALENDÁRIO -->
+        <div class="pagina" id="pagina-agenda">
+          <header class="topo">
+            <div>
+              <span class="marca">CALENDÁRIO COMPLETO</span>
+              <h1>Agenda da Família</h1>
+              <p id="subtituloAgendaLocal">Consultas, vacinas, mesversários, clima e feriados da sua região.</p>
+            </div>
+            <div class="topo-direita">
+              <button type="button" class="btn-sino-desktop" onclick="abrirNotificacoes()" aria-label="Abrir notificações" title="Avisos e lembretes">
+                <span data-icon="sino"></span>
+                <span class="sino-badge" id="badgeSinoAgenda" style="display:none;">0</span>
+              </button>
+              <button type="button" class="btn-clima-avatar" onclick="abrirPainelClima()" aria-label="Abrir clima" title="Previsão do tempo">
+                <span id="iconeClimaAgenda" data-icon="nuvem"></span>
+                <span id="tempClimaAgenda" class="clima-pill-temp">--°</span>
+              </button>
+              <button type="button" class="btn-criar-evento" id="btnAbrirModalEvento">
+                + Criar evento
+              </button>
+            </div>
+          </header>
+
+          <div class="agenda-dashboard">
+            <!-- Coluna Esquerda: Mini-Calendário, Próximo Evento e Filtros -->
+            <aside class="agenda-col-esquerda">
+              <div class="mini-cal-card">
+                <div class="mini-cal-topo">
+                  <strong id="miniCalMesAno">Mês Ano</strong>
+                  <div class="mini-cal-nav">
+                    <button type="button" id="calMesAnterior" title="Mês anterior">‹</button>
+                    <button type="button" id="calMesProximo" title="Próximo mês">›</button>
+                  </div>
+                </div>
+                <div class="mini-cal-semana">
+                  <span>D</span><span>S</span><span>T</span><span>Q</span><span>Q</span><span>S</span><span>S</span>
+                </div>
+                <div class="mini-cal-dias" id="miniCalGradeDias"></div>
+              </div>
+
+              <div class="agenda-destaque-card">
+                <span class="etiqueta">PRÓXIMO COMPROMISSO</span>
+                <h3 id="destaqueAgendaTitulo">Nenhum evento próximo</h3>
+                <p id="destaqueAgendaHora">Toque em + Criar evento ou no + de qualquer dia.</p>
+              </div>
+
+              <div class="agenda-filtros-card">
+                <div class="filtros-topo">
+                  <strong>Filtros do calendário</strong>
+                </div>
+                <label class="filtro-check">
+                  <input type="checkbox" id="filtroBebe" checked>
+                  <span class="filtro-cor cor-bebe"></span>
+                  <span>Agenda do Bebê</span>
+                </label>
+                <label class="filtro-check">
+                  <input type="checkbox" id="filtroMamae" checked>
+                  <span class="filtro-cor cor-mamae"></span>
+                  <span>Agenda da Mamãe</span>
+                </label>
+                <label class="filtro-check">
+                  <input type="checkbox" id="filtroMesversario" checked>
+                  <span class="filtro-cor cor-mesv"></span>
+                  <span>Mesversários</span>
+                </label>
+                <label class="filtro-check">
+                  <input type="checkbox" id="filtroFeriados" checked>
+                  <span class="filtro-cor cor-feriado"></span>
+                  <span id="labelFiltroFeriados">Feriados (Local &amp; Nacional)</span>
+                </label>
+              </div>
+            </aside>
+
+            <!-- Coluna Direita: Grade Mensal / Semanal / Diária -->
+            <section class="agenda-col-direita">
+              <div class="agenda-toolbar">
+                <div class="agenda-data-nav">
+                  <button type="button" class="btn-hoje" id="calIrHoje">Hoje</button>
+                  <button type="button" class="btn-nav-simples" id="agendaDiaAnterior" title="Anterior">‹</button>
+                  <button type="button" class="btn-nav-simples" id="agendaDiaProximo" title="Próximo">›</button>
+                  <h2 id="agendaTituloPrincipal">Mês Ano</h2>
+                </div>
+
+                <div class="agenda-view-tabs" role="tablist">
+                  <button type="button" class="view-tab" data-visao="diaria">Dia</button>
+                  <button type="button" class="view-tab" data-visao="semanal">Semana</button>
+                  <button type="button" class="view-tab ativo" data-visao="mensal">Mês</button>
+                </div>
+              </div>
+
+              <div id="agendaAreaPrincipal"></div>
+            </section>
+          </div>
+        </div>
+
+        <!-- PÁGINA 3.5: SAÚDE & CRESCIMENTO -->
+        <div class="pagina" id="pagina-saude">
+          <header class="topo">
+            <div>
+              <span class="marca">CADERNETA DIGITAL</span>
+              <h1>Saúde &amp; Crescimento</h1>
+              <p>Acompanhe peso, tamanho, consultas com o pediatra e o calendário de vacinas.</p>
+            </div>
+          </header>
+
+          <!-- Cards de Resumo Atual -->
+          <section class="saude-resumo-grid">
+            <div class="saude-stat-card">
+              <div class="saude-stat-topo">
+                <span class="etiqueta">PESO ATUAL</span>
+                <span class="mini-ico" data-icon="balanca"></span>
+              </div>
+              <strong id="saudePesoAtual">--</strong>
+              <small id="saudePesoDiff">Aguardando 1ª medida</small>
+            </div>
+
+            <div class="saude-stat-card">
+              <div class="saude-stat-topo">
+                <span class="etiqueta">TAMANHO</span>
+                <span class="mini-ico" data-icon="regua"></span>
+              </div>
+              <strong id="saudeAlturaAtual">-- cm</strong>
+              <small id="saudeAlturaDiff">Aguardando 1ª medida</small>
+            </div>
+
+            <div class="saude-stat-card">
+              <div class="saude-stat-topo">
+                <span class="etiqueta">PERÍM. CEFÁLICO</span>
+                <span class="mini-ico" data-icon="bebe"></span>
+              </div>
+              <strong id="saudePcAtual">-- cm</strong>
+              <small id="saudePcDiff">Aguardando 1ª medida</small>
+            </div>
+
+            <div class="saude-stat-card destaque-vacina">
+              <div class="saude-stat-topo">
+                <span class="etiqueta">PRÓXIMA VACINA</span>
+                <span class="mini-ico" data-icon="seringa"></span>
+              </div>
+              <strong id="saudeProxVacinaTitulo">2 meses</strong>
+              <small id="saudeProxVacinaData">Defina a data abaixo</small>
+            </div>
+          </section>
+
+          <!-- Registrar Consulta & Medidas -->
+          <section class="secao">
+            <div class="titulo-secao">
+              <div>
+                <h2>Registrar consulta &amp; medidas</h2>
+                <p>Informe os quilos e gramas da balança, tamanho e observações do pediatra.</p>
+              </div>
+            </div>
+
+            <form id="formConsultaPediatra" class="card-config">
+              <div class="grid-form-saude">
+                <div class="campo-config">
+                  <label for="consData">Data da consulta:</label>
+                  <input type="date" id="consData" required>
+                </div>
+
+                <div class="campo-config">
+                  <label for="consPesoKg">Peso — Quilos (kg):</label>
+                  <input type="number" id="consPesoKg" step="1" min="0" max="40" placeholder="Ex: 3">
+                </div>
+
+                <div class="campo-config">
+                  <label for="consPesoGramas">Peso — Gramas (g):</label>
+                  <input type="number" id="consPesoGramas" step="1" min="0" max="999" placeholder="Ex: 430">
+                </div>
+
+                <div class="campo-config">
+                  <label for="consAltura">Tamanho / Altura (cm):</label>
+                  <input type="number" id="consAltura" step="0.1" min="30" max="130" placeholder="Ex: 52.5">
+                </div>
+              </div>
+
+              <div class="grid-form-agenda">
+                <div class="campo-config">
+                  <label for="consPc">Perímetro Cefálico (cm):</label>
+                  <input type="number" id="consPc" step="0.1" min="25" max="60" placeholder="Ex: 36.2">
+                </div>
+
+                <div class="campo-config">
+                  <label for="consObs">Orientações do pediatra / Observações:</label>
+                  <input type="text" id="consObs" placeholder="Ex: Ganho de peso ótimo, manter Vitamina D...">
+                </div>
+              </div>
+
+              <div class="grid-form-agenda" style="padding-top:6px; border-top:1px solid var(--borda-sutil);">
+                <div class="campo-config">
+                  <label for="consProximoRetorno">Agendar próximo retorno na Agenda (opc.):</label>
+                  <input type="date" id="consProximoRetorno">
+                </div>
+                <div class="campo-config">
+                  <label for="consRetornoHora">Horário do retorno (opc.):</label>
+                  <input type="time" id="consRetornoHora">
+                </div>
+              </div>
+
+              <div style="display:flex; justify-content:flex-end; margin-top:4px;">
+                <button type="submit" class="btn-criar-evento">+ Salvar consulta e medidas</button>
+              </div>
+            </form>
+          </section>
+
+          <!-- Histórico de Crescimento -->
+          <section class="secao">
+            <div class="titulo-secao">
+              <div>
+                <h2>Histórico de crescimento</h2>
+                <p>Evolução registrada a cada visita ao pediatra.</p>
+              </div>
+            </div>
+            <div id="listaConsultasSaude" class="historico"></div>
+          </section>
+
+          <!-- Caderneta de Vacinas -->
+          <section class="secao">
+            <div class="titulo-secao">
+              <div>
+                <h2>Caderneta de vacinas</h2>
+                <p>Ao agendar uma data, ela entra automaticamente na Agenda e ativa lembretes no Sino.</p>
+              </div>
+            </div>
+            <div id="listaVacinasSaude" class="vacinas-grid"></div>
+          </section>
+        </div>
+
+        <!-- PÁGINA 4: WHATSAPP -->
+        <div class="pagina" id="pagina-whatsapp">
+          <header class="topo">
+            <div>
+              <span class="marca">INTEGRAÇÃO</span>
+              <h1>WhatsApp</h1>
+              <p>Envie comandos por mensagem e receba lembretes automáticos.</p>
+            </div>
+          </header>
+
+          <section class="card-em-breve">
+            <span class="em-breve-ico" data-icon="mensagem"></span>
+            <h3>Conexão com WhatsApp em preparação</h3>
+            <p>Em breve você poderá mandar mensagens como "mamou agora", "dormiu 14:20" ou "trocou fralda" direto pelo WhatsApp e tudo aparecerá automaticamente na linha do tempo.</p>
+          </section>
+        </div>
+
+        <!-- PÁGINA 5: CONFIGURAÇÕES -->
+        <div class="pagina" id="pagina-config">
+          <header class="topo">
+            <div>
+              <span class="marca">PREFERÊNCIAS</span>
+              <h1>Configurações</h1>
+              <p>Aparência, localização para clima e feriados, dados do bebê e backup.</p>
+            </div>
+          </header>
+
+          <section class="secao">
+            <div class="card-config">
+              <h3>Aparência e Tema</h3>
+              <p>Escolha entre o modo claro ou o modo noturno para usar de madrugada sem cansar os olhos.</p>
+              <div class="seletor-tema-grid">
+                <button type="button" class="btn-opcao-tema" id="btnEscolherClaro" onclick="definirTema('claro')">
+                  <span class="tema-ico" data-icon="sol"></span>
+                  <div>
+                    <strong>Modo Claro</strong>
+                    <small>Suave e luminoso para o dia</small>
+                  </div>
+                </button>
+                <button type="button" class="btn-opcao-tema" id="btnEscolherEscuro" onclick="definirTema('escuro')">
+                  <span class="tema-ico" data-icon="lua"></span>
+                  <div>
+                    <strong>Modo Noturno</strong>
+                    <small>Confortável para a madrugada</small>
+                  </div>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section class="secao">
+            <div class="card-config">
+              <h3>Localização (Feriados &amp; Previsão do Tempo)</h3>
+              <p>Informe seu Estado e Cidade para exibir automaticamente a previsão do tempo e os feriados locais na Agenda.</p>
+
+              <div class="grid-form-agenda">
+                <div class="campo-config">
+                  <label for="inputEstado">Estado (UF):</label>
+                  <select id="inputEstado">
+                    <option value="AC">Acre (AC)</option>
+                    <option value="AL">Alagoas (AL)</option>
+                    <option value="AP">Amapá (AP)</option>
+                    <option value="AM">Amazonas (AM)</option>
+                    <option value="BA">Bahia (BA)</option>
+                    <option value="CE">Ceará (CE)</option>
+                    <option value="DF">Distrito Federal (DF)</option>
+                    <option value="ES">Espírito Santo (ES)</option>
+                    <option value="GO">Goiás (GO)</option>
+                    <option value="MA">Maranhão (MA)</option>
+                    <option value="MT">Mato Grosso (MT)</option>
+                    <option value="MS">Mato Grosso do Sul (MS)</option>
+                    <option value="MG">Minas Gerais (MG)</option>
+                    <option value="PA">Pará (PA)</option>
+                    <option value="PB">Paraíba (PB)</option>
+                    <option value="PR">Paraná (PR)</option>
+                    <option value="PE">Pernambuco (PE)</option>
+                    <option value="PI">Piauí (PI)</option>
+                    <option value="RJ">Rio de Janeiro (RJ)</option>
+                    <option value="RN">Rio Grande do Norte (RN)</option>
+                    <option value="RS">Rio Grande do Sul (RS)</option>
+                    <option value="RO">Rondônia (RO)</option>
+                    <option value="RR">Roraima (RR)</option>
+                    <option value="SC">Santa Catarina (SC)</option>
+                    <option value="SP" selected>São Paulo (SP)</option>
+                    <option value="SE">Sergipe (SE)</option>
+                    <option value="TO">Tocantins (TO)</option>
+                  </select>
+                </div>
+
+                <div class="campo-config">
+                  <label for="inputCidade">Cidade:</label>
+                  <input type="text" id="inputCidade" placeholder="Ex: São Bernardo do Campo">
+                </div>
+              </div>
+              <small id="statusFeriadosLocal" style="color:var(--azul-sereno); font-weight:600;"></small>
+            </div>
+          </section>
+
+          <section class="secao">
+            <div class="card-config">
+              <h3>Perfil e Fase do Bebê</h3>
+
+              <div class="campo-config">
+                <label for="inputNomeBebe">Nome do bebê (opcional):</label>
+                <input type="text" id="inputNomeBebe" placeholder="Ex: Gabriel, Theo, Helena...">
+              </div>
+
+              <div class="campo-config">
+                <label for="inputNascimentoBebe">Data de nascimento (calcula mesversários na Agenda):</label>
+                <input type="date" id="inputNascimentoBebe">
+              </div>
+
+              <div class="campo-config">
+                <label for="faseBebe">Fase atual (ajusta janelas de sono e mamada):</label>
+                <select id="faseBebe">
+                  <option value="0-1">Recém-nascido (0 a 1 mês)</option>
+                  <option value="1-2" selected>1 a 2 meses</option>
+                  <option value="3-4">3 a 4 meses</option>
+                  <option value="5-6">5 a 6 meses</option>
+                  <option value="7+">7 meses ou mais</option>
+                </select>
+              </div>
+            </div>
+          </section>
+
+          <section class="secao">
+            <div class="card-config">
+              <h3>Backup dos Dados</h3>
+              <p>Exporte um arquivo com todos os registros para guardar com segurança ou restaurar em outro aparelho.</p>
+              <div class="backup-botoes">
+                <button type="button" id="btnExportar">
+                  <span class="mini-ico" data-icon="download"></span> Baixar backup (.json)
+                </button>
+                <label for="inputImportar" class="btn-importar">
+                  <span class="mini-ico" data-icon="upload"></span> Restaurar backup
+                </label>
+                <input type="file" id="inputImportar" accept=".json" style="display:none;">
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <footer>
+          <p>BabyFlow • Seus dados ficam salvos com segurança no seu navegador</p>
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
