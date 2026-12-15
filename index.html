@@ -11,6 +11,42 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <div id="telaAuth" class="auth-overlay">
+  <div class="auth-card">
+    <span class="etiqueta">ACESSO RESTRITO</span>
+    <h2>BabyFlow</h2>
+    <p id="authSubtitulo">Entre com sua conta para acessar a rotina.</p>
+
+    <div class="auth-tabs">
+      <button type="button" id="tabLogin" class="auth-tab ativo">Entrar</button>
+      <button type="button" id="tabCadastro" class="auth-tab">Criar Conta</button>
+    </div>
+
+    <form id="formAuth" class="auth-form">
+      <div class="campo-grupo">
+        <label for="authEmail">E-mail</label>
+        <input type="email" id="authEmail" required placeholder="seu@email.com" autocomplete="email">
+      </div>
+
+      <div class="campo-grupo">
+        <label for="authSenha">Senha</label>
+        <input type="password" id="authSenha" required minlength="6" placeholder="Mínimo 6 caracteres" autocomplete="current-password">
+      </div>
+
+      <div id="campoCodigoFamiliaAuth" class="campo-grupo" style="display:none;">
+        <label for="authCodigoFamilia">Código da Família (use o mesmo nos 2 celulares)</label>
+        <input type="text" id="authCodigoFamilia" placeholder="Ex: familia-silas-2026">
+      </div>
+
+      <p id="authErroMsg" class="auth-erro" style="display:none;"></p>
+
+      <button type="submit" id="btnSubmitAuth" class="btn-criar-evento" style="width:100%; justify-content:center; padding:12px;">
+        Entrar no BabyFlow
+      </button>
+    </form>
+  </div>
+</div>
+
   <div class="layout">
     <div class="overlay" id="menuOverlay"></div>
 
@@ -850,6 +886,10 @@
     </div>
   </div>
 
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
   <script src="app.js"></script>
+  <script src="supabase-sync.js"></script>
+
 </body>
 </html>

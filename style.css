@@ -3397,3 +3397,109 @@ body[data-paleta="camomila"]:not(.tema-escuro) .sidebar .menu-item:hover {
   opacity: 1;
 }
 
+/* ==========================================
+   MÓDULO DE AUTENTICAÇÃO (LOGIN / CADASTRO)
+   ========================================== */
+body.nao-autenticado .sidebar,
+body.nao-autenticado .main,
+body.nao-autenticado .mobile-header {
+  display: none !important;
+}
+
+.auth-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: var(--bg, #F5F1E8);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.auth-overlay.oculto {
+  display: none;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 400px;
+  background: var(--card-bg, #FFFFFF);
+  border: 1.5px solid var(--borda-sutil, #C8BCAA);
+  border-radius: 20px;
+  padding: 28px 24px;
+  color: var(--texto, #2C3A47);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.08);
+}
+
+.auth-card h2 {
+  margin: 4px 0;
+  font-size: 24px;
+}
+
+.auth-card p {
+  font-size: 13px;
+  color: var(--cinza, #667);
+  margin-bottom: 18px;
+}
+
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  background: var(--azul-suave, rgba(99, 123, 139, 0.12));
+  padding: 4px;
+  border-radius: 12px;
+  margin-bottom: 16px;
+}
+
+.auth-tab {
+  border: none;
+  background: transparent;
+  padding: 8px;
+  border-radius: 9px;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--texto);
+  cursor: pointer;
+}
+
+.auth-tab.ativo {
+  background: var(--card-bg);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.auth-form .campo-grupo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.auth-form label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.auth-form input {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--borda-sutil);
+  background: var(--bg);
+  color: var(--texto);
+  font-size: 14px;
+}
+
+.auth-erro {
+  color: #C0392B !important;
+  background: rgba(192, 57, 43, 0.1);
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px !important;
+  margin: 0 !important;
+}
