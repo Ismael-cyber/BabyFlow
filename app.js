@@ -286,6 +286,8 @@ const iconesEventos = {
   "Acordou": "sol",
   "Despertou da soneca": "despertar",
   "No ninho": "ninho",
+  "No colo": "coracao",
+  "Tummy time": "estrela",
   "Quietinho no ninho": "ninho",
   "Xixi": "gota",
   "Cocô": "fralda",
@@ -300,6 +302,8 @@ const opcoesEventosEdicao = [
   "Dormiu",
   "Acordou",
   "No ninho",
+  "No colo",
+  "Tummy time",
   "Xixi",
   "Cocô",
   "Xixi + Cocô",
@@ -1039,7 +1043,10 @@ function gerarNotificacoesDoDia(registrosHoje) {
 
   const lista = [];
   const nomeBebe = perfilBebe.nome || "o bebê";
+  const padroes = calcularPadroesCalibradosBebe();
+  const metricasHoje = calcularMetricasDia(hojeStr);
 
+  // 1. Vitaminas pendentes
   const pendentesVitamina = remedios.filter(nome =>
     !registrosHoje.some(r => r.evento === "Vitamina / Remédio" && r.remedioNome === nome)
   );
@@ -1058,6 +1065,7 @@ function gerarNotificacoesDoDia(registrosHoje) {
     });
   }
 
+  // 2. Compromissos e feriados de hoje, amanhã e pós-vacina
   const evHoje = obterEventosDoDiaAgenda(hojeStr, false);
   const evAmanha = obterEventosDoDiaAgenda(amanhaStr, false);
   const evOntem = obterEventosDoDiaAgenda(ontemStr, false);
@@ -1121,30 +1129,113 @@ function gerarNotificacoesDoDia(registrosHoje) {
     });
   }
 
+  // 3. Janela de sono calibrada pelo padrão real do bebê
   if (registrosHoje.length > 0) {
     const agora = Date.now();
-    const params = parametrosFase[selectFase.value];
+    const janelaMinRef = padroes.janelaCalibradaMin;
+    const janelaMaxRef = padroes.janelaCalibradaMax;
     const ordenados = [...registrosHoje].sort((a, b) => (a.timestamp || a.id) - (b.timestamp || b.id));
     const ultimoSono = [...ordenados].reverse().find(r => ehEventoDormir(r.evento) || ehEventoDespertar(r.evento));
 
     if (!ultimoSono || !ehEventoDormir(ultimoSono.evento)) {
       const refAcordado = ultimoSono && ehEventoDespertar(ultimoSono.evento) ? ultimoSono : ordenados[0];
-      const acordadoHa = (agora - (refAcordado.timestamp || refAcordado.id)) / 60000;
+      const acordadoHa = Math.round((agora - (refAcordado.timestamp || refAcordado.id)) / 60000);
 
-      if (acordadoHa > params.janelaMax) {
+      if (acordadoHa > janelaMaxRef) {
         lista.push({
           id: `sono-vencido-${hojeStr}-${refAcordado.id}`,
           tipo: "alerta",
-          tag: "JANELA DE SONO",
+          tag: padroes.calibradoSono ? "RITMO CALIBRADO • SONO" : "JANELA DE SONO",
           icone: "soneca",
           titulo: `Acordado há ${formatarDuracao(acordadoHa)}`,
-          texto: `Já passou da janela ideal (${params.janelaMax} min). Vale iniciar um ambiente calmo para evitar efeito vulcão.`
+          texto: padroes.calibradoSono
+            ? `Pelo padrão real de ${nomeBebe} (média de ${formatarDuracao(padroes.mediaJanelaMin)} acordado), já passou da hora ideal de descansar.`
+            : `Já passou da janela ideal (${janelaMaxRef} min). Vale iniciar um ambiente calmo para evitar efeito vulcão.`
+        });
+      } else if (acordadoHa >= janelaMinRef) {
+        lista.push({
+          id: `sono-ideal-${hojeStr}-${refAcordado.id}`,
+          tipo: "sugestao",
+          tag: padroes.calibradoSono ? "JANELA CALIBRADA ABERTA" : "JANELA DE SONO ABERTA",
+          icone: "soneca",
+          titulo: `Momento ideal para soneca (${formatarDuracao(acordadoHa)} acordado)`,
+          texto: `Observe sinais de sono de ${nomeBebe} e reduza estímulos agora.`
         });
       }
     }
   }
 
+  // 4. Equilíbrio entre Sono Diurno e Noturno
   const horaAtual = hoje.getHours();
+  if (metricasHoje.sonoDiurnoMin >= 270 && horaAtual >= 14 && horaAtual <= 18) {
+    lista.push({
+      id: `sono-diurno-alto-${hojeStr}`,
+      tipo: "sugestao",
+      tag: "EQUILÍBRIO DIA X NOITE",
+      icone: "sol",
+      titulo: `${nomeBebe} já dormiu ${formatarDuracao(metricasHoje.sonoDiurnoMin)} de dia`,
+      texto: "Sonecas diurnas muito longas podem tirar pressão de sono da noite. Evite sonecas após as 18h para proteger o sono noturno."
+    });
+  } else if (metricasHoje.sonoDiurnoMin > 0 && metricasHoje.sonoDiurnoMin < 90 && horaAtual >= 17 && horaAtual <= 19) {
+    lista.push({
+      id: `sono-diurno-baixo-${hojeStr}`,
+      tipo: "sugestao",
+      tag: "EQUILÍBRIO DIA X NOITE",
+      icone: "lua",
+      titulo: `Dia com pouco sono diurno (${formatarDuracao(metricasHoje.sonoDiurnoMin)})`,
+      texto: `Como ${nomeBebe} dormiu pouco durante o dia, antecipar o ritual noturno em 20–30 min hoje ajuda a evitar cansaço acumulado.`
+    });
+  }
+
+  // 5. Ritmo calibrado de mamadas
+  if (padroes.calibradoMamada && registrosHoje.length > 0) {
+    const ordenados = [...registrosHoje].sort((a, b) => (a.timestamp || a.id) - (b.timestamp || b.id));
+    const ultimaMamada = [...ordenados].reverse().find(r => r.evento === "Mamou");
+    if (ultimaMamada) {
+      const minDesdeMamada = Math.round((Date.now() - (ultimaMamada.timestamp || ultimaMamada.id)) / 60000);
+      if (minDesdeMamada >= padroes.mediaIntervaloMamadaMin - 10) {
+        lista.push({
+          id: `mamada-ritmo-${hojeStr}-${ultimaMamada.id}`,
+          tipo: "sugestao",
+          tag: "RITMO ALIMENTAR CALIBRADO",
+          icone: "mamadeira",
+          titulo: `Última mamada há ${formatarDuracao(minDesdeMamada)}`,
+          texto: `Nos últimos dias, ${nomeBebe} costuma mamar a cada ${formatarDuracao(padroes.mediaIntervaloMamadaMin)}. Fique atenta aos sinais de fome.`
+        });
+      }
+    }
+  }
+
+  // 6. Notificações baseadas nas atividades e humor registrados hoje (Tummy time / Ninho / Colo)
+  const atividadesHoje = registrosHoje.filter(r =>
+    r.evento === "Tummy time" || r.evento === "No ninho" || r.evento === "No colo"
+  );
+  const ultimoTummyIrritado = [...atividadesHoje].reverse().find(r =>
+    r.evento === "Tummy time" && /irritado|cansado/i.test(r.obs || "")
+  );
+  const fezTummyHoje = atividadesHoje.some(r => r.evento === "Tummy time");
+
+  if (ultimoTummyIrritado) {
+    lista.push({
+      id: `tummy-irritado-${hojeStr}-${ultimoTummyIrritado.id}`,
+      tipo: "sugestao",
+      tag: "ACOMPANHAMENTO DO DIA",
+      icone: "coracao",
+      titulo: `${nomeBebe} cansou no Tummy time`,
+      texto: "Tudo bem parar quando ele irrita! O exercício cansa rápido; ofereça colo calmo ou verifique se já está perto da janela de sono."
+    });
+  } else if (!fezTummyHoje && horaAtual >= 9 && horaAtual <= 17 && registrosHoje.length > 0) {
+    lista.push({
+      id: `lembrete-tummy-${hojeStr}`,
+      tipo: "sugestao",
+      tag: "ESTÍMULO DO DIA",
+      icone: "estrela",
+      titulo: `Ainda sem Tummy time registrado hoje`,
+      texto: `Aproveite os primeiros 15 minutos após ${nomeBebe} acordar e mamar (quando está mais disposto) para 2 a 5 min de bruços.`
+    });
+  }
+
+  // 7. Troca de fralda
   if (registrosHoje.length > 0 && horaAtual >= 7 && horaAtual <= 22) {
     const ordenados = [...registrosHoje].sort((a, b) => (a.timestamp || a.id) - (b.timestamp || b.id));
     const ultimaFralda = [...ordenados].reverse().find(r =>
@@ -1167,6 +1258,7 @@ function gerarNotificacoesDoDia(registrosHoje) {
     }
   }
 
+  // 8. Ritual noturno / banho
   const teveBanhoHoje = registrosHoje.some(r => r.evento === "Banho");
   if (!teveBanhoHoje && (horaAtual > 18 || (horaAtual === 18 && hoje.getMinutes() >= 30)) && horaAtual <= 21) {
     lista.push({
@@ -1175,10 +1267,13 @@ function gerarNotificacoesDoDia(registrosHoje) {
       tag: "RITUAL NOTURNO",
       icone: "banho",
       titulo: `Hora ideal para o banho relaxante de ${nomeBebe}`,
-      texto: "Um banho morno agora ajuda a sinalizar que a noite chegou e favorece um primeiro bloco de sono mais longo."
+      texto: padroes.melhorHorarioNoturno
+        ? `Nos últimos dias, o sono noturno dele rende melhor dormindo por volta das ${padroes.melhorHorarioNoturno}.`
+        : "Um banho morno agora ajuda a sinalizar que a noite chegou e favorece um primeiro bloco de sono mais longo."
     });
   }
 
+  // 9. Sugestão de atividade da fase
   const faseAtual = selectFase.value;
   const bancoAtividades = atividadesPorFase[faseAtual] || atividadesPorFase["1-2"];
   const diaDoAno = Math.floor((hoje - new Date(hoje.getFullYear(), 0, 0)) / 86400000);
@@ -1800,11 +1895,25 @@ if (btnToggleDetalhesDia && boxDetalhesDiaOpcional) {
 }
 
 // ==========================================
-// CRONÔMETRO EM TEMPO REAL (SINCRONIZADO COM AÇÕES)
+// CRONÔMETRO EM TEMPO REAL (SEM FECHAR CAIXINHAS)
 // ==========================================
+let ultimoEstadoCronoRenderizado = null;
+
 function alterarMamaCrono(valor) {
   if (!cronoAtual) return;
   cronoAtual.mama = valor;
+  salvar();
+}
+
+function alterarMlCrono(valor) {
+  if (!cronoAtual) return;
+  cronoAtual.ml = valor;
+  salvar();
+}
+
+function alterarObsCrono(valor) {
+  if (!cronoAtual) return;
+  cronoAtual.obs = valor;
   salvar();
 }
 
@@ -1834,40 +1943,52 @@ function atualizarCronometroVisual() {
   if (!cronoAtual) {
     boxAtivo.style.display = "none";
     boxInativo.style.display = "grid";
+    ultimoEstadoCronoRenderizado = null;
     return;
   }
 
   boxAtivo.style.display = "flex";
   boxInativo.style.display = "none";
 
-  document.getElementById("cronoTipoLabel").textContent =
-    cronoAtual.tipo === "Mamou" ? "MAMADA EM ANDAMENTO" : "SONO EM ANDAMENTO";
-  document.getElementById("cronoInicioInfo").textContent =
-    `Iniciado às ${formatarHora(new Date(cronoAtual.inicio))}`;
+  // Só monta os campos uma vez ao iniciar/trocar o cronômetro (não fecha o seletor no celular!)
+  const chaveEstado = `${cronoAtual.tipo}-${cronoAtual.inicio}`;
+  if (ultimoEstadoCronoRenderizado !== chaveEstado) {
+    ultimoEstadoCronoRenderizado = chaveEstado;
 
-  if (boxExtra) {
-    boxExtra.style.display = "flex";
-    if (cronoAtual.tipo === "Mamou") {
-      const opcoes = ["", ...opcoesMamaLista];
-      const labels = ["Não informar", ...opcoesMamaLista];
-      boxExtra.innerHTML = `
-        <label for="selectMamaCrono">Mama:</label>
-        <select id="selectMamaCrono" onchange="alterarMamaCrono(this.value)">
-          ${opcoes.map((op, i) => `<option value="${op}" ${(cronoAtual.mama || "") === op ? "selected" : ""}>${labels[i]}</option>`).join("")}
-        </select>
-      `;
-    } else {
-      const opcoes = ["", ...opcoesLocalSonoLista];
-      const labels = ["Não informar", ...opcoesLocalSonoLista];
-      boxExtra.innerHTML = `
-        <label for="selectLocalSonoCrono">Onde está dormindo:</label>
-        <select id="selectLocalSonoCrono" onchange="alterarLocalSonoCrono(this.value)">
-          ${opcoes.map((op, i) => `<option value="${op}" ${(cronoAtual.localSono || "") === op ? "selected" : ""}>${labels[i]}</option>`).join("")}
-        </select>
-      `;
+    document.getElementById("cronoTipoLabel").textContent =
+      cronoAtual.tipo === "Mamou" ? "MAMADA EM ANDAMENTO" : "SONO EM ANDAMENTO";
+    document.getElementById("cronoInicioInfo").textContent =
+      `Iniciado às ${formatarHora(new Date(cronoAtual.inicio))}`;
+
+    if (boxExtra) {
+      boxExtra.style.display = "flex";
+      boxExtra.style.flexWrap = "wrap";
+      boxExtra.style.gap = "8px";
+
+      if (cronoAtual.tipo === "Mamou") {
+        const opcoes = ["", ...opcoesMamaLista];
+        const labels = ["Escolher mama...", ...opcoesMamaLista];
+        boxExtra.innerHTML = `
+          <select id="selectMamaCrono" onchange="alterarMamaCrono(this.value)" style="min-width:140px;">
+            ${opcoes.map((op, i) => `<option value="${op}" ${(cronoAtual.mama || "") === op ? "selected" : ""}>${labels[i]}</option>`).join("")}
+          </select>
+          <input type="number" id="inputMlCrono" min="0" max="500" placeholder="ml (opc.)" value="${escaparHtmlAttr(cronoAtual.ml || "")}" oninput="alterarMlCrono(this.value)" style="width:92px;">
+          <input type="text" id="inputObsCrono" placeholder="Observação..." value="${escaparHtmlAttr(cronoAtual.obs || "")}" oninput="alterarObsCrono(this.value)" style="flex:1; min-width:140px;">
+        `;
+      } else {
+        const opcoes = ["", ...opcoesLocalSonoLista];
+        const labels = ["Onde está dormindo...", ...opcoesLocalSonoLista];
+        boxExtra.innerHTML = `
+          <select id="selectLocalSonoCrono" onchange="alterarLocalSonoCrono(this.value)" style="min-width:155px;">
+            ${opcoes.map((op, i) => `<option value="${op}" ${(cronoAtual.localSono || "") === op ? "selected" : ""}>${labels[i]}</option>`).join("")}
+          </select>
+          <input type="text" id="inputObsCrono" placeholder="Observação da soneca..." value="${escaparHtmlAttr(cronoAtual.obs || "")}" oninput="alterarObsCrono(this.value)" style="flex:1; min-width:140px;">
+        `;
+      }
     }
   }
 
+  // Atualiza exclusivamente os dígitos do relógio a cada segundo
   const diffSeg = Math.max(0, Math.floor((Date.now() - cronoAtual.inicio) / 1000));
   const min = String(Math.floor(diffSeg / 60)).padStart(2, "0");
   const seg = String(diffSeg % 60).padStart(2, "0");
@@ -1878,11 +1999,19 @@ function concluirCronometroAtivo(dataFimCustom = null) {
   if (!cronoAtual) return false;
   const fim = dataFimCustom ? new Date(dataFimCustom) : new Date();
   const duracaoMin = Math.max(1, Math.round((fim.getTime() - cronoAtual.inicio) / 60000));
-  const valSelect = document.getElementById("mamaManual").value;
-  const mama = cronoAtual.mama || (opcoesMamaLista.includes(valSelect) ? valSelect : "");
-  const localSono = cronoAtual.localSono || (opcoesLocalSonoLista.includes(valSelect) ? valSelect : "");
-  const ml = document.getElementById("mlManual").value;
-  const obsExtra = document.getElementById("obsManual").value.trim();
+
+  const selectMamaEl = document.getElementById("selectMamaCrono");
+  const inputMlEl = document.getElementById("inputMlCrono");
+  const inputObsEl = document.getElementById("inputObsCrono");
+  const selectLocalEl = document.getElementById("selectLocalSonoCrono");
+
+  const valSelectForm = document.getElementById("mamaManual").value;
+  const mama = (selectMamaEl ? selectMamaEl.value : cronoAtual.mama) || (opcoesMamaLista.includes(valSelectForm) ? valSelectForm : "");
+  const localSono = (selectLocalEl ? selectLocalEl.value : cronoAtual.localSono) || (opcoesLocalSonoLista.includes(valSelectForm) ? valSelectForm : "");
+  const ml = (inputMlEl ? inputMlEl.value : cronoAtual.ml) || document.getElementById("mlManual").value || "";
+  const obsCrono = inputObsEl ? inputObsEl.value.trim() : (cronoAtual.obs || "");
+  const obsForm = document.getElementById("obsManual").value.trim();
+  const obsExtra = [obsCrono, obsForm].filter(Boolean).join(" • ");
 
   if (cronoAtual.tipo === "Mamou") {
     let detalhes = [`Duração: ${formatarDuracao(duracaoMin)}`];
@@ -1923,6 +2052,7 @@ function concluirCronometroAtivo(dataFimCustom = null) {
   }
 
   cronoAtual = null;
+  ultimoEstadoCronoRenderizado = null;
   document.getElementById("mamaManual").value = "";
   document.getElementById("mlManual").value = "";
   document.getElementById("obsManual").value = "";
@@ -1936,7 +2066,16 @@ function concluirCronometroAtivo(dataFimCustom = null) {
 document.getElementById("btnStartMamada").addEventListener("click", () => {
   const val = document.getElementById("mamaManual").value || "";
   const mamaPreSelecionada = opcoesMamaLista.includes(val) ? val : "";
-  cronoAtual = { tipo: "Mamou", inicio: Date.now(), mama: mamaPreSelecionada };
+  const mlPre = document.getElementById("mlManual").value || "";
+  const obsPre = document.getElementById("obsManual").value.trim();
+  cronoAtual = {
+    tipo: "Mamou",
+    inicio: Date.now(),
+    mama: mamaPreSelecionada,
+    ml: mlPre,
+    obs: obsPre
+  };
+  ultimoEstadoCronoRenderizado = null;
   salvar();
   atualizarCronometroVisual();
 });
@@ -1944,6 +2083,7 @@ document.getElementById("btnStartMamada").addEventListener("click", () => {
 document.getElementById("btnStartSoneca").addEventListener("click", () => {
   const val = document.getElementById("mamaManual").value || "";
   const localPreSelecionado = opcoesLocalSonoLista.includes(val) ? val : "";
+  const obsPre = document.getElementById("obsManual").value.trim();
   const inicioTs = Date.now();
   const inicioDate = new Date(inicioTs);
   const dormiuId = inicioTs + Math.floor(Math.random() * 999);
@@ -1953,8 +2093,10 @@ document.getElementById("btnStartSoneca").addEventListener("click", () => {
     tipo: "Soneca",
     inicio: inicioTs,
     localSono: localPreSelecionado,
+    obs: obsPre,
     dormiuId: dormiuId
   };
+  ultimoEstadoCronoRenderizado = null;
 
   registrar("Dormiu", {
     idCustom: dormiuId,
@@ -1970,6 +2112,7 @@ document.getElementById("btnStartSoneca").addEventListener("click", () => {
 
 document.getElementById("btnCancelarCrono").addEventListener("click", () => {
   cronoAtual = null;
+  ultimoEstadoCronoRenderizado = null;
   salvar();
   atualizarCronometroVisual();
 });
@@ -1988,15 +2131,64 @@ document.getElementById("btnFinalizarCrono").addEventListener("click", () => {
 });
 
 // ==========================================
-// OPÇÕES RÁPIDAS DO BOTÃO "NO NINHO"
+// OPÇÕES EXPANDIDAS: NINHO / COLO / TUMMY TIME + ESTADOS
 // ==========================================
 const btnAcaoNinho = document.getElementById("btnAcaoNinho");
 const boxOpcoesNinho = document.getElementById("boxOpcoesNinho");
+let localAtividadeSelecionado = "No ninho";
+
+function renderizarSeletorNinhoExpandido() {
+  if (!boxOpcoesNinho) return;
+  const locais = ["No ninho", "No colo", "Tummy time"];
+  const estados = [
+    "Quietinho / Acordado",
+    "Dormindo",
+    "Brincando",
+    "Conversando",
+    "Gostando",
+    "Irritado / Cansado"
+  ];
+
+  boxOpcoesNinho.innerHTML = `
+    <div class="ninho-expandido-box">
+      <div class="ninho-grupo">
+        <small>1. Onde / Atividade:</small>
+        <div class="ninho-chips-row">
+          ${locais.map(loc => `
+            <button type="button" class="chip-ninho-local ${localAtividadeSelecionado === loc ? "ativo" : ""}" onclick="selecionarLocalNinho('${loc}')">
+              ${loc}
+            </button>
+          `).join("")}
+        </div>
+      </div>
+      <div class="ninho-grupo">
+        <small>2. Como ele está agora (toque para registrar):</small>
+        <div class="ninho-chips-row">
+          ${estados.map(est => `
+            <button type="button" class="chip-ninho-estado" onclick="registrarNinho('${est}')">
+              ${est}
+            </button>
+          `).join("")}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function selecionarLocalNinho(local) {
+  localAtividadeSelecionado = local;
+  renderizarSeletorNinhoExpandido();
+}
 
 btnAcaoNinho.addEventListener("click", () => {
   const visivel = boxOpcoesNinho.style.display === "flex";
-  boxOpcoesNinho.style.display = visivel ? "none" : "flex";
-  btnAcaoNinho.classList.toggle("selecionado-ninho", !visivel);
+  if (!visivel) {
+    renderizarSeletorNinhoExpandido();
+    boxOpcoesNinho.style.display = "flex";
+    btnAcaoNinho.classList.add("selecionado-ninho");
+  } else {
+    fecharOpcoesNinho();
+  }
 });
 
 function fecharOpcoesNinho() {
@@ -2009,8 +2201,9 @@ function registrarNinho(estado) {
   const partes = [estado];
   if (obsExtra) partes.push(obsExtra);
 
+  const eventoEscolhido = localAtividadeSelecionado || "No ninho";
   fecharOpcoesNinho();
-  registrar("No ninho", { obsCustom: partes.join(" • ") });
+  registrar(eventoEscolhido, { obsCustom: partes.join(" • ") });
   document.getElementById("obsManual").value = "";
   document.querySelectorAll(".tag-obs-btn").forEach(btn => btn.classList.remove("selecionada"));
 }
@@ -2358,6 +2551,12 @@ function ehEventoDespertar(nomeEvento) {
   return nomeEvento === "Acordou" || nomeEvento === "Despertou da soneca";
 }
 
+function detectarMamaRegistro(r) {
+  if (r.mama) return r.mama;
+  if (!r.obs) return "";
+  return opcoesMamaLista.find(m => r.obs.includes(m)) || "";
+}
+
 function montarListaRegistros(lista) {
   if (lista.length === 0) {
     return `
@@ -2385,10 +2584,15 @@ function montarListaRegistros(lista) {
       ? (r.tipoSono || (ehHorarioNoturno(new Date(r.timestamp || r.id)) ? "Sono noturno" : "Soneca"))
       : r.evento;
 
+    const mamaUsada = r.evento === "Mamou" ? detectarMamaRegistro(r) : "";
+    const badgeMamaHtml = mamaUsada
+      ? `<span class="medida-pill mama-pill">${mamaUsada}</span>`
+      : "";
+
     let extraEdicaoHtml = "";
     if (r.evento === "Mamou" || r.evento === "Dormiu") {
       const listaOp = r.evento === "Mamou" ? opcoesMamaLista : opcoesLocalSonoLista;
-      const valAtual = r.evento === "Mamou" ? (r.mama || "") : (r.localSono || "");
+      const valAtual = r.evento === "Mamou" ? (mamaUsada || "") : (r.localSono || "");
       extraEdicaoHtml = `
         <select id="input-extra-${r.id}" title="Mama ou Local">
           <option value="">Sem detalhe</option>
@@ -2401,7 +2605,10 @@ function montarListaRegistros(lista) {
       <div class="registro">
         <div class="registro-icone">${renderIcon(iconesEventos[r.evento] || "nuvem")}</div>
         <div class="registro-info">
-          <strong>${tituloExibicao}</strong>
+          <strong style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <span>${tituloExibicao}</span>
+            ${badgeMamaHtml}
+          </strong>
           <small>${r.obs ? `${r.obs}` : "Sem observação"}${textoIntervalo}</small>
         </div>
         <div class="registro-acoes">
@@ -2432,35 +2639,218 @@ function montarListaRegistros(lista) {
   }).join("");
 }
 
-function calcularMetricasDia(listaDia) {
-  const ordenados = [...listaDia].sort((a, b) => (a.timestamp || a.id) - (b.timestamp || b.id));
-  const mamadas = ordenados.filter(r => r.evento === "Mamou").length;
-  const fraldas = ordenados.filter(r =>
-    r.evento === "Xixi" || r.evento === "Cocô" || r.evento === "Xixi + Cocô"
-  ).length;
+// Emparelha Dormiu -> Acordou mesmo atravessando a meia-noite (ex: 22:40 -> 05:16)
+function extrairBlocosSonoCompletos() {
+  const todosOrdenados = [...registros].sort((a, b) => (a.timestamp || a.id) - (b.timestamp || b.id));
+  const blocos = [];
 
-  let qtdSono = 0;
-  let totalMinutosSono = 0;
-  let inicioSonoTemp = null;
+  for (let i = 0; i < todosOrdenados.length; i++) {
+    const atual = todosOrdenados[i];
+    if (!ehEventoDormir(atual.evento)) continue;
 
-  for (const r of ordenados) {
-    if (ehEventoDormir(r.evento)) {
-      qtdSono++;
-      if (r.duracaoMinutos && r.duracaoMinutos > 0) {
-        totalMinutosSono += r.duracaoMinutos;
-        inicioSonoTemp = null;
-      } else {
-        inicioSonoTemp = r.timestamp || r.id;
+    const tsInicio = atual.timestamp || atual.id;
+    let despertarPar = null;
+
+    for (let j = i + 1; j < todosOrdenados.length; j++) {
+      const prox = todosOrdenados[j];
+      if (ehEventoDormir(prox.evento)) break;
+      if (ehEventoDespertar(prox.evento)) {
+        despertarPar = prox;
+        break;
       }
-    } else if (ehEventoDespertar(r.evento) && inicioSonoTemp !== null) {
-      const fim = r.timestamp || r.id;
-      const diff = Math.round((fim - inicioSonoTemp) / 60000);
-      if (diff > 0 && diff < 720) totalMinutosSono += diff;
-      inicioSonoTemp = null;
+    }
+
+    if (despertarPar) {
+      const tsFim = despertarPar.timestamp || despertarPar.id;
+      const diffCalc = Math.round((tsFim - tsInicio) / 60000);
+      const duracao = atual.duracaoMinutos > 0 ? atual.duracaoMinutos : (diffCalc > 0 && diffCalc < 900 ? diffCalc : 0);
+      const ehNoturno = atual.tipoSono === "Sono noturno" || ehHorarioNoturno(new Date(tsInicio));
+
+      blocos.push({
+        dataCredito: despertarPar.data,
+        tsInicio,
+        tsFim,
+        duracao,
+        ehNoturno
+      });
+    } else if (atual.duracaoMinutos > 0) {
+      const ehNoturno = atual.tipoSono === "Sono noturno" || ehHorarioNoturno(new Date(tsInicio));
+      blocos.push({
+        dataCredito: atual.data,
+        tsInicio,
+        tsFim: tsInicio + atual.duracaoMinutos * 60000,
+        duracao: atual.duracaoMinutos,
+        ehNoturno
+      });
     }
   }
 
-  return { mamadas, fraldas, qtdSono, totalMinutosSono };
+  return blocos;
+}
+
+function calcularMetricasDia(alvoDia) {
+  const dataStr = typeof alvoDia === "string"
+    ? alvoDia
+    : (alvoDia[0]?.data || dataLocal(new Date()));
+
+  const listaDia = registros.filter(r => r.data === dataStr);
+  const mamadas = listaDia.filter(r => r.evento === "Mamou").length;
+  const fraldas = listaDia.filter(r =>
+    r.evento === "Xixi" || r.evento === "Cocô" || r.evento === "Xixi + Cocô"
+  ).length;
+
+  const blocosDia = extrairBlocosSonoCompletos().filter(b => b.dataCredito === dataStr);
+  const sonoNoturnoMin = blocosDia.filter(b => b.ehNoturno).reduce((acc, b) => acc + b.duracao, 0);
+  const sonoDiurnoMin = blocosDia.filter(b => !b.ehNoturno).reduce((acc, b) => acc + b.duracao, 0);
+  const totalMinutosSono = sonoNoturnoMin + sonoDiurnoMin;
+
+  // Quantidade de sonos iniciados ou concluídos no dia
+  const qtdDormiuDia = listaDia.filter(r => ehEventoDormir(r.evento)).length;
+  const qtdSono = Math.max(blocosDia.length, qtdDormiuDia);
+
+  return {
+    mamadas,
+    fraldas,
+    qtdSono,
+    totalMinutosSono,
+    sonoDiurnoMin,
+    sonoNoturnoMin
+  };
+}
+
+function calcularPadroesCalibradosBebe() {
+  const params = parametrosFase[selectFase.value];
+  const todosOrdenados = [...registros].sort((a, b) => (a.timestamp || a.id) - (b.timestamp || b.id));
+  const blocosSono = extrairBlocosSonoCompletos();
+
+  // 1. Janelas de sono reais (Acordou -> Dormiu durante o dia)
+  const janelasReais = [];
+  for (let i = 0; i < todosOrdenados.length - 1; i++) {
+    const r1 = todosOrdenados[i];
+    if (!ehEventoDespertar(r1.evento)) continue;
+
+    for (let j = i + 1; j < todosOrdenados.length; j++) {
+      const r2 = todosOrdenados[j];
+      if (ehEventoDespertar(r2.evento)) break;
+      if (ehEventoDormir(r2.evento)) {
+        const diffMin = Math.round(((r2.timestamp || r2.id) - (r1.timestamp || r1.id)) / 60000);
+        if (diffMin >= 25 && diffMin <= 240) {
+          janelasReais.push(diffMin);
+        }
+        break;
+      }
+    }
+  }
+
+  const calibradoSono = janelasReais.length >= 3;
+  const mediaJanelaMin = calibradoSono
+    ? Math.round(janelasReais.reduce((a, b) => a + b, 0) / janelasReais.length)
+    : Math.round((params.janelaMin + params.janelaMax) / 2);
+
+  // Mistura suave (70% padrão real do bebê + 30% referência da idade) para segurança
+  const baseCalibrada = calibradoSono
+    ? Math.round(mediaJanelaMin * 0.7 + ((params.janelaMin + params.janelaMax) / 2) * 0.3)
+    : Math.round((params.janelaMin + params.janelaMax) / 2);
+
+  const janelaCalibradaMin = calibradoSono ? Math.max(30, baseCalibrada - 10) : params.janelaMin;
+  const janelaCalibradaMax = calibradoSono ? baseCalibrada + 10 : params.janelaMax;
+
+  // 2. Intervalos reais entre mamadas
+  const mamadas = todosOrdenados.filter(r => r.evento === "Mamou");
+  const intervalosMamada = [];
+  for (let i = 1; i < mamadas.length; i++) {
+    const diff = Math.round(((mamadas[i].timestamp || mamadas[i].id) - (mamadas[i - 1].timestamp || mamadas[i - 1].id)) / 60000);
+    if (diff >= 45 && diff <= 360) intervalosMamada.push(diff);
+  }
+  const calibradoMamada = intervalosMamada.length >= 3;
+  const mediaIntervaloMamadaMin = calibradoMamada
+    ? Math.round(intervalosMamada.reduce((a, b) => a + b, 0) / intervalosMamada.length)
+    : Math.round((params.mamadaMin + params.mamadaMax) / 2);
+
+  // 3. Maior bloco de sono noturno e melhor horário para dormir
+  const blocosNoturnos = blocosSono.filter(b => b.ehNoturno && b.duracao > 0);
+  let maiorBlocoNoturnoMin = 0;
+  let melhorHorarioNoturno = "";
+
+  if (blocosNoturnos.length > 0) {
+    const ordenadosNoturnos = [...blocosNoturnos].sort((a, b) => b.duracao - a.duracao);
+    maiorBlocoNoturnoMin = ordenadosNoturnos[0].duracao;
+    const dtInicioMelhor = new Date(ordenadosNoturnos[0].tsInicio);
+    melhorHorarioNoturno = formatarHora(dtInicioMelhor);
+  }
+
+  // 4. Médias de sono diurno vs noturno nos dias com registro
+  const diasUnicos = [...new Set(registros.map(r => r.data))];
+  const qtdDias = Math.max(1, diasUnicos.length);
+  const totalDiurnoGeral = blocosSono.filter(b => !b.ehNoturno).reduce((a, b) => a + b.duracao, 0);
+  const totalNoturnoGeral = blocosSono.filter(b => b.ehNoturno).reduce((a, b) => a + b.duracao, 0);
+
+  return {
+    calibradoSono,
+    amostrasSono: janelasReais.length,
+    mediaJanelaMin,
+    janelaCalibradaMin,
+    janelaCalibradaMax,
+    calibradoMamada,
+    amostrasMamada: intervalosMamada.length,
+    mediaIntervaloMamadaMin,
+    maiorBlocoNoturnoMin,
+    melhorHorarioNoturno,
+    mediaSonoDiurnoDia: Math.round(totalDiurnoGeral / qtdDias),
+    mediaSonoNoturnoDia: Math.round(totalNoturnoGeral / qtdDias),
+    diasAnalisados: diasUnicos.length
+  };
+}
+
+function renderizarCardCalibracao(padroes) {
+  const pagResumos = document.getElementById("pagina-resumos");
+  if (!pagResumos) return;
+
+  let card = document.getElementById("cardCalibracaoPadroes");
+  if (!card) {
+    card = document.createElement("div");
+    card.id = "cardCalibracaoPadroes";
+    card.className = "card-config";
+    card.style.marginTop = "16px";
+    pagResumos.appendChild(card);
+  }
+
+  const nome = perfilBebe.nome || "o bebê";
+  const statusBadge = padroes.calibradoSono
+    ? `<span class="medida-pill idade-pill">Calibrado (${padroes.diasAnalisados} ${padroes.diasAnalisados === 1 ? "dia" : "dias"})</span>`
+    : `<span class="medida-pill">Aprendendo ritmo (${padroes.amostrasSono}/3 janelas)</span>`;
+
+  card.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+      <span class="etiqueta" style="margin:0;">CALIBRAÇÃO E PADRÕES DE ${nome.toUpperCase()}</span>
+      ${statusBadge}
+    </div>
+    <p style="font-size:12px; color:var(--cinza); margin-bottom:12px;">
+      Levantamento automático do ritmo real de ${nome} comparado com a referência da idade (19h–06h = Noturno | 06h–19h = Diurno):
+    </p>
+    <div class="grid-calibracao-padroes">
+      <div class="item-padrao-box">
+        <small>Janela de sono real</small>
+        <strong>${padroes.calibradoSono ? formatarDuracao(padroes.mediaJanelaMin) : "Coletando..."}</strong>
+        <span>Faixa calibrada: ${padroes.janelaCalibradaMin}–${padroes.janelaCalibradaMax} min</span>
+      </div>
+      <div class="item-padrao-box">
+        <small>Média Sono Diurno / Noturno</small>
+        <strong>${formatarDuracao(padroes.mediaSonoDiurnoDia)} / ${formatarDuracao(padroes.mediaSonoNoturnoDia)}</strong>
+        <span>Dia vs. Noite por dia</span>
+      </div>
+      <div class="item-padrao-box">
+        <small>Maior bloco à noite</small>
+        <strong>${padroes.maiorBlocoNoturnoMin > 0 ? formatarDuracao(padroes.maiorBlocoNoturnoMin) : "--"}</strong>
+        <span>${padroes.melhorHorarioNoturno ? `Dormindo às ${padroes.melhorHorarioNoturno}` : "Aguardando registros noturnos"}</span>
+      </div>
+      <div class="item-padrao-box">
+        <small>Ritmo real de mamadas</small>
+        <strong>${padroes.calibradoMamada ? `A cada ${formatarDuracao(padroes.mediaIntervaloMamadaMin)}` : "Coletando..."}</strong>
+        <span>${padroes.amostrasMamada} intervalos analisados</span>
+      </div>
+    </div>
+  `;
 }
 
 function obterHistoricoUltimos7Dias() {
@@ -2470,8 +2860,7 @@ function obterHistoricoUltimos7Dias() {
     const d = new Date(hoje);
     d.setDate(hoje.getDate() - i);
     const dStr = dataLocal(d);
-    const regs = registros.filter(r => r.data === dStr);
-    const metricas = calcularMetricasDia(regs);
+    const metricas = calcularMetricasDia(dStr);
     dias.push({
       dataStr: dStr,
       labelDia: d.toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", ""),
@@ -2550,6 +2939,7 @@ function atualizarPrevisoes(registrosHoje) {
   const prevMamadaEl = document.getElementById("prevMamada");
 
   const params = parametrosFase[selectFase.value];
+  const padroes = calcularPadroesCalibradosBebe();
   const agora = Date.now();
   const nomeBebe = perfilBebe.nome || "O bebê";
 
@@ -2569,14 +2959,17 @@ function atualizarPrevisoes(registrosHoje) {
   if (ultimaMamada) {
     const tsMamada = ultimaMamada.timestamp || ultimaMamada.id;
     const minDesdeMamada = Math.round((agora - tsMamada) / 60000);
-    const proxMin = formatarHora(somarMinutos(tsMamada, params.mamadaMin));
-    const proxMax = formatarHora(somarMinutos(tsMamada, params.mamadaMax));
+    const minInt = padroes.calibradoMamada ? Math.max(60, padroes.mediaIntervaloMamadaMin - 15) : params.mamadaMin;
+    const maxInt = padroes.calibradoMamada ? padroes.mediaIntervaloMamadaMin + 15 : params.mamadaMax;
+    const proxMin = formatarHora(somarMinutos(tsMamada, minInt));
+    const proxMax = formatarHora(somarMinutos(tsMamada, maxInt));
     prevMamadaEl.textContent = `${proxMin} – ${proxMax}`;
 
     const sugEl = document.getElementById("sugestaoMama");
-    if (ultimaMamada.mama === "Mama Esquerda") {
+    const mamaUltima = detectarMamaRegistro(ultimaMamada);
+    if (mamaUltima === "Mama Esquerda") {
       sugEl.textContent = "Sugestão: Mama Direita (última foi Esquerda)";
-    } else if (ultimaMamada.mama === "Mama Direita") {
+    } else if (mamaUltima === "Mama Direita") {
       sugEl.textContent = "Sugestão: Mama Esquerda (última foi Direita)";
     } else {
       sugEl.textContent = `Última mamada há ${formatarDuracao(minDesdeMamada)}`;
@@ -2604,27 +2997,29 @@ function atualizarPrevisoes(registrosHoje) {
     const refAcordado = ultimoSono && ehEventoDespertar(ultimoSono.evento) ? ultimoSono : ordenados[0];
     const tsAcordado = refAcordado.timestamp || refAcordado.id;
     const acordadoHa = Math.max(0, Math.round((agora - tsAcordado) / 60000));
-    const janelaInicio = formatarHora(somarMinutos(tsAcordado, params.janelaMin));
-    const janelaFim = formatarHora(somarMinutos(tsAcordado, params.janelaMax));
+    const jMin = padroes.janelaCalibradaMin;
+    const jMax = padroes.janelaCalibradaMax;
+    const janelaInicio = formatarHora(somarMinutos(tsAcordado, jMin));
+    const janelaFim = formatarHora(somarMinutos(tsAcordado, jMax));
 
     prevSonoEl.textContent = `${janelaInicio} – ${janelaFim}`;
 
-    if (acordadoHa > params.janelaMax) {
+    if (acordadoHa > jMax) {
       painel.classList.add("alerta");
-      statusEl.textContent = "Hora da soneca!";
+      statusEl.textContent = padroes.calibradoSono ? "Hora da soneca (ritmo dele)!" : "Hora da soneca!";
       tituloEl.textContent = `${nomeBebe} está acordado há ${formatarDuracao(acordadoHa)}`;
-      detalheEl.textContent = `Já passou da janela ideal (${params.janelaMax} min). Ambiente calmo agora ajuda a evitar irritação.`;
-    } else if (acordadoHa >= params.janelaMin) {
+      detalheEl.textContent = `Já passou da janela ${padroes.calibradoSono ? "calibrada" : "ideal"} (${jMax} min). Ambiente calmo agora ajuda a evitar irritação.`;
+    } else if (acordadoHa >= jMin) {
       painel.classList.remove("alerta");
       statusEl.textContent = "Janela de sono aberta";
       tituloEl.textContent = `Acordado há ${formatarDuracao(acordadoHa)} — momento ideal`;
       detalheEl.textContent = "Observe sinais de sono (bocejos, olhar parado ou esfregar os olhinhos).";
     } else {
-      const faltaMin = params.janelaMin - acordadoHa;
+      const faltaMin = jMin - acordadoHa;
       painel.classList.remove("alerta");
-      statusEl.textContent = "Acordado e ativo";
+      statusEl.textContent = padroes.calibradoSono ? "Acordado (janela calibrada)" : "Acordado e ativo";
       tituloEl.textContent = `Acordado há ${formatarDuracao(acordadoHa)}`;
-      detalheEl.textContent = `Próxima janela ideal de sono começa em cerca de ${formatarDuracao(faltaMin)}.`;
+      detalheEl.textContent = `Próxima janela de sono começa em cerca de ${formatarDuracao(faltaMin)}.`;
     }
   }
 }
@@ -2666,10 +3061,13 @@ function atualizarTela() {
   const mediaSonoMin7d = Math.round(diasComDados.reduce((acc, d) => acc + d.totalMinutosSono, 0) / divisorMedia);
   const mediaFraldas7d = (diasComDados.reduce((acc, d) => acc + d.fraldas, 0) / divisorMedia).toFixed(1).replace(".0", "");
 
-  const metricasHoje = calcularMetricasDia(registrosHoje);
+  const metricasHoje = calcularMetricasDia(hojeStr);
   document.getElementById("hojeMamadas").textContent = metricasHoje.mamadas;
   document.getElementById("hojeSono").textContent = formatarDuracao(metricasHoje.totalMinutosSono);
-  document.getElementById("hojeSonoQtd").textContent = `${metricasHoje.qtdSono} ${metricasHoje.qtdSono === 1 ? "sono hoje" : "sonos hoje"}`;
+  document.getElementById("hojeSonoQtd").innerHTML = `
+    <span>${metricasHoje.qtdSono} ${metricasHoje.qtdSono === 1 ? "sono" : "sonos"}</span>
+    <span class="sono-split-badge">Dia: ${formatarDuracao(metricasHoje.sonoDiurnoMin)} • Noite: ${formatarDuracao(metricasHoje.sonoNoturnoMin)}</span>
+  `;
   document.getElementById("hojeFraldas").textContent = metricasHoje.fraldas;
 
   document.getElementById("hojeMediaMamadas").textContent = diasComDados.length ? `Média 7d: ${mediaMamadas7d}/dia` : "Média 7d: --";
@@ -2690,18 +3088,22 @@ function atualizarTela() {
   document.getElementById("voltarHoje").style.display = ehHoje ? "none" : "inline-block";
 
   const registrosData = registros.filter(r => r.data === dataSelecionada);
-  const metricasData = calcularMetricasDia(registrosData);
+  const metricasData = calcularMetricasDia(dataSelecionada);
 
   document.getElementById("totalMamadas").textContent = metricasData.mamadas;
   document.getElementById("totalFraldas").textContent = metricasData.fraldas;
   document.getElementById("totalSono").textContent = metricasData.qtdSono;
-  document.getElementById("tempoSonoTotal").textContent = `${formatarDuracao(metricasData.totalMinutosSono)} de sono`;
+  document.getElementById("tempoSonoTotal").innerHTML = `
+    ${formatarDuracao(metricasData.totalMinutosSono)} total<br>
+    <span class="sono-split-badge">Diurno: ${formatarDuracao(metricasData.sonoDiurnoMin)} • Noturno: ${formatarDuracao(metricasData.sonoNoturnoMin)}</span>
+  `;
 
   document.getElementById("mediaSemMamadas").textContent = diasComDados.length ? `Média 7d: ${mediaMamadas7d}/dia` : "Média 7d: --";
   document.getElementById("mediaSemSono").textContent = diasComDados.length ? `Média 7d: ${formatarDuracao(mediaSonoMin7d)}` : "Média 7d: --";
   document.getElementById("mediaSemFraldas").textContent = diasComDados.length ? `Média 7d: ${mediaFraldas7d}/dia` : "Média 7d: --";
 
   renderizarGraficosSemana(diasSemana);
+  renderizarCardCalibracao(calcularPadroesCalibradosBebe());
 
   const qtdRegEl = document.getElementById("qtdRegistrosDataLabel");
   if (qtdRegEl) qtdRegEl.textContent = registrosData.length;
@@ -3127,26 +3529,27 @@ document.getElementById("inputImportar").addEventListener("change", (e) => {
 // ==========================================
 // COPIAR RESUMO PARA WHATSAPP / PEDIATRA
 // ==========================================
-document.getElementById("btnCopiarResumo").addEventListener("click", () => {
+function gerarTextoResumoDia() {
   const registrosData = registros
     .filter(r => r.data === dataSelecionada)
     .sort((a, b) => (a.timestamp || a.id) - (b.timestamp || b.id));
 
+  const metricas = calcularMetricasDia(dataSelecionada);
   const textoData = document.getElementById("dataHoje").textContent;
-  const mamadas = document.getElementById("totalMamadas").textContent;
-  const sonoQtd = document.getElementById("totalSono").textContent;
-  const sonoTempo = document.getElementById("tempoSonoTotal").textContent;
-  const fraldas = document.getElementById("totalFraldas").textContent;
   const nome = perfilBebe.nome ? ` (${perfilBebe.nome})` : "";
 
   const linhas = registrosData.map(r => `- ${r.horario} | ${r.evento}${r.obs ? ` (${r.obs})` : ""}`);
-  const textoFinal = [
+  return [
     `*Resumo BabyFlow${nome} — ${textoData}*`,
-    `Mamadas: ${mamadas} | Sonos: ${sonoQtd} (${sonoTempo}) | Fraldas: ${fraldas}`,
+    `Mamadas: ${metricas.mamadas} | Fraldas: ${metricas.fraldas}`,
+    `Sono total: ${formatarDuracao(metricas.totalMinutosSono)} (Diurno: ${formatarDuracao(metricas.sonoDiurnoMin)} | Noturno: ${formatarDuracao(metricas.sonoNoturnoMin)})`,
     "",
     linhas.length ? linhas.join("\n") : "Nenhum registro neste dia."
   ].join("\n");
+}
 
+document.getElementById("btnCopiarResumo").addEventListener("click", () => {
+  const textoFinal = gerarTextoResumoDia();
   navigator.clipboard.writeText(textoFinal).then(() => {
     const btn = document.getElementById("btnCopiarResumo");
     btn.innerHTML = `${renderIcon("check")} Resumo copiado!`;
@@ -3155,6 +3558,15 @@ document.getElementById("btnCopiarResumo").addEventListener("click", () => {
     }, 2000);
   });
 });
+
+const btnWhatsapp = document.getElementById("btnEnviarWhatsapp");
+if (btnWhatsapp) {
+  btnWhatsapp.addEventListener("click", () => {
+    const textoFinal = gerarTextoResumoDia();
+    const url = `https://wa.me/?text=${encodeURIComponent(textoFinal)}`;
+    window.open(url, "_blank");
+  });
+}
 
 // ==========================================
 // INICIALIZAÇÃO DE EVENTOS

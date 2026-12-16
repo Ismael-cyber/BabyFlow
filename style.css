@@ -3503,3 +3503,119 @@ body.nao-autenticado .mobile-header {
   font-size: 12px !important;
   margin: 0 !important;
 }
+/* ==========================================
+   SONO DIURNO/NOTURNO, MAMA, NINHO EXPANDIDO E CALIBRAÇÃO
+   ========================================== */
+.sono-split-badge {
+  display: inline-block;
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--azul-sereno);
+  background: var(--azul-suave);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.medida-pill.mama-pill {
+  background: var(--azul-suave);
+  color: var(--azul-sereno);
+  border: 1px solid var(--azul-sereno);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.ninho-expandido-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  background: var(--azul-suave);
+  border: 1px solid var(--borda-sutil);
+  border-radius: 14px;
+  padding: 12px;
+}
+
+.ninho-grupo {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ninho-grupo small {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--cinza);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.ninho-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip-ninho-local,
+.chip-ninho-estado {
+  border: 1px solid var(--borda-sutil);
+  background: var(--card-bg);
+  color: var(--texto);
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.chip-ninho-local.ativo {
+  background: var(--azul-sereno);
+  color: #FFFFFF;
+  border-color: var(--azul-sereno);
+}
+
+.chip-ninho-estado:active {
+  transform: scale(0.97);
+}
+
+.grid-calibracao-padroes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 600px) {
+  .grid-calibracao-padroes {
+    grid-template-columns: 1fr;
+  }
+}
+
+.item-padrao-box {
+  background: var(--bg);
+  border: 1px solid var(--borda-sutil);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.item-padrao-box small {
+  font-size: 11px;
+  color: var(--cinza);
+  font-weight: 600;
+}
+
+.item-padrao-box strong {
+  font-size: 15px;
+  color: var(--texto);
+}
+
+.item-padrao-box span {
+  font-size: 11px;
+  color: var(--azul-sereno);
+  font-weight: 600;
+}
