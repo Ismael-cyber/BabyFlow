@@ -141,7 +141,12 @@ async function carregarDadosDoBanco() {
         cidade: cfg.cidade || "São Bernardo do Campo"
       };
       if (Array.isArray(cfg.remedios)) remedios = cfg.remedios;
-      cronoAtual = cfg.crono_atual || null;
+      const cfgUpdatedMs = cfg.updated_at ? new Date(cfg.updated_at).getTime() : 0;
+      if (window.ultimoLimpoCronoMs && cfg.crono_atual && cfgUpdatedMs <= window.ultimoLimpoCronoMs) {
+        cronoAtual = null;
+      } else {
+        cronoAtual = cfg.crono_atual || null;
+      }
 
       if (cfg.fase_bebe && parametrosFase[cfg.fase_bebe]) {
         selectFase.value = cfg.fase_bebe;
@@ -217,118 +222,135 @@ async function carregarDadosDoBanco() {
   }
 }
 
+let filaPersistencia = Promise.resolve();
+let persistenciaEmAndamento = 0;
+let ignorarRealtimeAte = 0;
+
 async function persistirTudoNoSupabase() {
   if (!familiaIdAtual || sincronizandoRemoto) return;
 
-  // 1. Configurações e cronômetro ativo
-  await sb.from("configuracoes_familia").upsert({
-    familia_id: familiaIdAtual,
-    nome_bebe: perfilBebe.nome || "",
-    data_nascimento: perfilBebe.nascimento || null,
-    fase_bebe: selectFase.value,
-    estado: localUsuario.estado || "SP",
-    cidade: localUsuario.cidade || "",
-    remedios: remedios,
-    crono_atual: cronoAtual,
-    updated_at: new Date().toISOString()
-  });
+  persistenciaEmAndamento++;
+  ignorarRealtimeAte = Date.now() + 4000;
 
-  // 2. Registros de rotina (upsert + limpeza de excluídos)
-  if (registros.length > 0) {
-    const payloadRegs = registros.map(r => ({
-      id: r.id,
-      familia_id: familiaIdAtual,
-      criado_por: usuarioAtual?.id || null,
-      timestamp_ms: r.timestamp || r.id,
-      evento: r.evento,
-      horario: r.horario,
-      data: r.data,
-      obs: r.obs || "",
-      duracao_minutos: r.duracaoMinutos || 0,
-      mama: r.mama || "",
-      ml: r.ml || "",
-      local_sono: r.localSono || "",
-      tipo_sono: r.tipoSono || "",
-      remedio_nome: r.remedioNome || ""
-    }));
-    await sb.from("registros_rotina").upsert(payloadRegs);
-    const idsAtivos = registros.map(r => r.id);
-    await sb.from("registros_rotina")
-      .delete()
-      .eq("familia_id", familiaIdAtual)
-      .not("id", "in", `(${idsAtivos.join(",")})`);
-  } else {
-    await sb.from("registros_rotina").delete().eq("familia_id", familiaIdAtual);
-  }
+  filaPersistencia = filaPersistencia
+    .then(async () => {
+      if (!familiaIdAtual) return;
+      ignorarRealtimeAte = Date.now() + 4000;
 
-  // 3. Agenda
-  if (compromissos.length > 0) {
-    const payloadAg = compromissos.map(c => ({
-      id: String(c.id),
-      familia_id: familiaIdAtual,
-      quem: c.quem || "bebe",
-      data: c.data,
-      hora: c.hora || "",
-      repeticao: c.repeticao || "unico",
-      titulo: c.titulo,
-      obs: c.obs || ""
-    }));
-    await sb.from("agenda_compromissos").upsert(payloadAg);
-    const idsAg = compromissos.map(c => `"${String(c.id)}"`).join(",");
-    await sb.from("agenda_compromissos")
-      .delete()
-      .eq("familia_id", familiaIdAtual)
-      .not("id", "in", `(${idsAg})`);
-  } else {
-    await sb.from("agenda_compromissos").delete().eq("familia_id", familiaIdAtual);
-  }
+      // 1. Configurações e cronômetro ativo
+      await sb.from("configuracoes_familia").upsert({
+        familia_id: familiaIdAtual,
+        nome_bebe: perfilBebe.nome || "",
+        data_nascimento: perfilBebe.nascimento || null,
+        fase_bebe: selectFase.value,
+        estado: localUsuario.estado || "SP",
+        cidade: localUsuario.cidade || "",
+        remedios: remedios,
+        crono_atual: cronoAtual,
+        updated_at: new Date().toISOString()
+      });
 
-  // 4. Consultas de crescimento
-  if (consultasSaude.length > 0) {
-    const payloadCons = consultasSaude.map(c => ({
-      id: c.id,
-      familia_id: familiaIdAtual,
-      data: c.data,
-      peso: c.peso,
-      altura: c.altura,
-      pc: c.pc,
-      obs: c.obs || ""
-    }));
-    await sb.from("saude_consultas").upsert(payloadCons);
-    const idsCons = consultasSaude.map(c => c.id).join(",");
-    await sb.from("saude_consultas")
-      .delete()
-      .eq("familia_id", familiaIdAtual)
-      .not("id", "in", `(${idsCons})`);
-  } else {
-    await sb.from("saude_consultas").delete().eq("familia_id", familiaIdAtual);
-  }
+      // 2. Registros de rotina (upsert + limpeza de excluídos)
+      if (registros.length > 0) {
+        const payloadRegs = registros.map(r => ({
+          id: r.id,
+          familia_id: familiaIdAtual,
+          criado_por: usuarioAtual?.id || null,
+          timestamp_ms: r.timestamp || r.id,
+          evento: r.evento,
+          horario: r.horario,
+          data: r.data,
+          obs: r.obs || "",
+          duracao_minutos: r.duracaoMinutos || 0,
+          mama: r.mama || "",
+          ml: r.ml || "",
+          local_sono: r.localSono || "",
+          tipo_sono: r.tipoSono || "",
+          remedio_nome: r.remedioNome || ""
+        }));
+        await sb.from("registros_rotina").upsert(payloadRegs);
+        const idsAtivos = registros.map(r => r.id);
+        await sb.from("registros_rotina")
+          .delete()
+          .eq("familia_id", familiaIdAtual)
+          .not("id", "in", `(${idsAtivos.join(",")})`);
+      } else {
+        await sb.from("registros_rotina").delete().eq("familia_id", familiaIdAtual);
+      }
 
-  // 5. Vacinas
-  const payloadVacs = vacinasBebe.map(v => ({
-    familia_id: familiaIdAtual,
-    id: v.id,
-    idade: v.idade,
-    titulo: v.titulo,
-    doses: v.doses,
-    aplicada: Boolean(v.aplicada),
-    data_agendada: v.dataAgendada || null,
-    data_aplicada: v.dataAplicada || null,
-    obs: v.obs || ""
-  }));
-  await sb.from("saude_vacinas").upsert(payloadVacs);
+      // 3. Agenda
+      if (compromissos.length > 0) {
+        const payloadAg = compromissos.map(c => ({
+          id: String(c.id),
+          familia_id: familiaIdAtual,
+          quem: c.quem || "bebe",
+          data: c.data,
+          hora: c.hora || "",
+          repeticao: c.repeticao || "unico",
+          titulo: c.titulo,
+          obs: c.obs || ""
+        }));
+        await sb.from("agenda_compromissos").upsert(payloadAg);
+        const idsAg = compromissos.map(c => `"${String(c.id)}"`).join(",");
+        await sb.from("agenda_compromissos")
+          .delete()
+          .eq("familia_id", familiaIdAtual)
+          .not("id", "in", `(${idsAg})`);
+      } else {
+        await sb.from("agenda_compromissos").delete().eq("familia_id", familiaIdAtual);
+      }
+
+      // 4. Consultas de crescimento
+      if (consultasSaude.length > 0) {
+        const payloadCons = consultasSaude.map(c => ({
+          id: c.id,
+          familia_id: familiaIdAtual,
+          data: c.data,
+          peso: c.peso,
+          altura: c.altura,
+          pc: c.pc,
+          obs: c.obs || ""
+        }));
+        await sb.from("saude_consultas").upsert(payloadCons);
+        const idsCons = consultasSaude.map(c => c.id).join(",");
+        await sb.from("saude_consultas")
+          .delete()
+          .eq("familia_id", familiaIdAtual)
+          .not("id", "in", `(${idsCons})`);
+      } else {
+        await sb.from("saude_consultas").delete().eq("familia_id", familiaIdAtual);
+      }
+
+      // 5. Vacinas
+      const payloadVacs = vacinasBebe.map(v => ({
+        familia_id: familiaIdAtual,
+        id: v.id,
+        idade: v.idade,
+        titulo: v.titulo,
+        doses: v.doses,
+        aplicada: Boolean(v.aplicada),
+        data_agendada: v.dataAgendada || null,
+        data_aplicada: v.dataAplicada || null,
+        obs: v.obs || ""
+      }));
+      await sb.from("saude_vacinas").upsert(payloadVacs);
+    })
+    .catch(err => console.error("Erro ao salvar no Supabase:", err))
+    .finally(() => {
+      persistenciaEmAndamento = Math.max(0, persistenciaEmAndamento - 1);
+      ignorarRealtimeAte = Date.now() + 2500;
+    });
+
+  return filaPersistencia;
 }
 
-// Sobrescreve salvar() do app.js mantendo cache offline + envio para o Supabase
+// Sobrescreve salvar() do app.js mantendo cache offline + envio sequencial para o Supabase
 const salvarLocalOriginal = window.salvar;
 window.salvar = function () {
   salvarLocalOriginal();
   persistirTudoNoSupabase();
 };
 
-// ==========================================
-// REALTIME E MONITORAMENTO DE SESSÃO
-// ==========================================
 function iniciarRealtimeFamilia() {
   if (canalRealtime) sb.removeChannel(canalRealtime);
 
@@ -338,6 +360,10 @@ function iniciarRealtimeFamilia() {
       "postgres_changes",
       { event: "*", schema: "public", filter: `familia_id=eq.${familiaIdAtual}` },
       () => {
+        // Ignora eco dos próprios salvamentos recentes
+        if (persistenciaEmAndamento > 0 || Date.now() < ignorarRealtimeAte) return;
+        // Não recarrega a lista enquanto você escolhe horário no reloginho
+        if (typeof editandoRegistroId !== "undefined" && editandoRegistroId !== null) return;
         carregarDadosDoBanco();
       }
     )

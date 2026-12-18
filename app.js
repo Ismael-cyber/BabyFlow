@@ -1995,72 +1995,92 @@ function atualizarCronometroVisual() {
   document.getElementById("cronoDisplay").textContent = `${min}:${seg}`;
 }
 
+let finalizandoCronoLock = false;
+
 function concluirCronometroAtivo(dataFimCustom = null) {
-  if (!cronoAtual) return false;
-  const fim = dataFimCustom ? new Date(dataFimCustom) : new Date();
-  const duracaoMin = Math.max(1, Math.round((fim.getTime() - cronoAtual.inicio) / 60000));
+  if (!cronoAtual || finalizandoCronoLock) return false;
+  finalizandoCronoLock = true;
 
-  const selectMamaEl = document.getElementById("selectMamaCrono");
-  const inputMlEl = document.getElementById("inputMlCrono");
-  const inputObsEl = document.getElementById("inputObsCrono");
-  const selectLocalEl = document.getElementById("selectLocalSonoCrono");
+  try {
+    const cronoSnap = { ...cronoAtual };
+    const fim = dataFimCustom ? new Date(dataFimCustom) : new Date();
+    const duracaoMin = Math.max(1, Math.round((fim.getTime() - cronoSnap.inicio) / 60000));
 
-  const valSelectForm = document.getElementById("mamaManual").value;
-  const mama = (selectMamaEl ? selectMamaEl.value : cronoAtual.mama) || (opcoesMamaLista.includes(valSelectForm) ? valSelectForm : "");
-  const localSono = (selectLocalEl ? selectLocalEl.value : cronoAtual.localSono) || (opcoesLocalSonoLista.includes(valSelectForm) ? valSelectForm : "");
-  const ml = (inputMlEl ? inputMlEl.value : cronoAtual.ml) || document.getElementById("mlManual").value || "";
-  const obsCrono = inputObsEl ? inputObsEl.value.trim() : (cronoAtual.obs || "");
-  const obsForm = document.getElementById("obsManual").value.trim();
-  const obsExtra = [obsCrono, obsForm].filter(Boolean).join(" • ");
+    const selectMamaEl = document.getElementById("selectMamaCrono");
+    const inputMlEl = document.getElementById("inputMlCrono");
+    const inputObsEl = document.getElementById("inputObsCrono");
+    const selectLocalEl = document.getElementById("selectLocalSonoCrono");
 
-  if (cronoAtual.tipo === "Mamou") {
-    let detalhes = [`Duração: ${formatarDuracao(duracaoMin)}`];
-    if (mama) detalhes.push(mama);
-    if (ml) detalhes.push(`${ml}ml`);
-    if (obsExtra) detalhes.push(obsExtra);
+    const valSelectForm = document.getElementById("mamaManual").value;
+    const mama = (selectMamaEl ? selectMamaEl.value : cronoSnap.mama) || (opcoesMamaLista.includes(valSelectForm) ? valSelectForm : "");
+    const localSono = (selectLocalEl ? selectLocalEl.value : cronoSnap.localSono) || (opcoesLocalSonoLista.includes(valSelectForm) ? valSelectForm : "");
+    const ml = (inputMlEl ? inputMlEl.value : cronoSnap.ml) || document.getElementById("mlManual").value || "";
+    const obsCrono = inputObsEl ? inputObsEl.value.trim() : (cronoSnap.obs || "");
+    const obsForm = document.getElementById("obsManual").value.trim();
+    const obsExtra = [obsCrono, obsForm].filter(Boolean).join(" • ");
 
-    registrar("Mamou", {
-      dataCustom: fim,
-      obsCustom: detalhes.join(" • "),
-      duracaoMinutos: duracaoMin,
-      mamaCustom: mama,
-      mlCustom: ml
-    });
-  } else if (cronoAtual.tipo === "Soneca") {
-    if (cronoAtual.dormiuId) {
-      const regDormiu = registros.find(r => r.id === cronoAtual.dormiuId);
-      if (regDormiu) {
-        const inicioDate = new Date(regDormiu.timestamp || regDormiu.id);
-        const tipoSonoLabel = regDormiu.tipoSono || (ehHorarioNoturno(inicioDate) ? "Sono noturno" : "Soneca");
-        const partes = [tipoSonoLabel, `Duração: ${formatarDuracao(duracaoMin)}`];
-        if (localSono) partes.push(localSono);
-        regDormiu.tipoSono = tipoSonoLabel;
-        regDormiu.duracaoMinutos = duracaoMin;
-        regDormiu.localSono = localSono;
-        regDormiu.obs = partes.join(" • ");
+    // Zera o cronômetro ANTES de registrar/salvar para não voltar pelo Realtime
+    cronoAtual = null;
+    ultimoEstadoCronoRenderizado = null;
+    window.ultimoLimpoCronoMs = Date.now();
+    atualizarCronometroVisual();
+
+    if (cronoSnap.tipo === "Mamou") {
+      const detalhes = [`Duração: ${formatarDuracao(duracaoMin)}`];
+      if (mama) detalhes.push(mama);
+      if (ml) detalhes.push(`${ml}ml`);
+      if (obsExtra) detalhes.push(obsExtra);
+
+      registrar("Mamou", {
+        dataCustom: fim,
+        obsCustom: detalhes.join(" • "),
+        duracaoMinutos: duracaoMin,
+        mamaCustom: mama,
+        mlCustom: ml
+      });
+    } else if (cronoSnap.tipo === "Soneca") {
+      let duracaoReal = duracaoMin;
+      if (cronoSnap.dormiuId) {
+        const regDormiu = registros.find(r => r.id === cronoSnap.dormiuId);
+        if (regDormiu) {
+          const inicioDate = new Date(regDormiu.timestamp || regDormiu.id);
+          const divisao = dividirSonoDiaNoite(inicioDate.getTime(), fim.getTime());
+          duracaoReal = divisao.total || duracaoMin;
+          const tipoSonoLabel = divisao.minutosNoturno >= divisao.minutosDiurno ? "Sono noturno" : "Soneca";
+          const partes = [tipoSonoLabel, `Duração: ${formatarDuracao(duracaoReal)}`];
+          if (localSono) partes.push(localSono);
+          regDormiu.tipoSono = tipoSonoLabel;
+          regDormiu.duracaoMinutos = duracaoReal;
+          regDormiu.localSono = localSono;
+          regDormiu.obs = partes.join(" • ");
+        }
       }
+
+      const partesAcordou = [`Dormiu por ${formatarDuracao(duracaoReal)}`];
+      if (localSono) partesAcordou.push(localSono.toLowerCase());
+      if (obsExtra) partesAcordou.push(obsExtra);
+
+      registrar("Acordou", {
+        dataCustom: fim,
+        obsCustom: partesAcordou.join(" • ")
+      });
     }
 
-    const partesAcordou = [`Dormiu por ${formatarDuracao(duracaoMin)}`];
-    if (localSono) partesAcordou.push(localSono.toLowerCase());
-    if (obsExtra) partesAcordou.push(obsExtra);
+    document.getElementById("mamaManual").value = "";
+    document.getElementById("mlManual").value = "";
+    document.getElementById("obsManual").value = "";
+    document.getElementById("horaManual").value = "";
+    document.querySelectorAll(".tag-obs-btn").forEach(btn => btn.classList.remove("selecionada"));
 
-    registrar("Acordou", {
-      dataCustom: fim,
-      obsCustom: partesAcordou.join(" • ")
-    });
+    salvar();
+    atualizarCronometroVisual();
+    atualizarTela();
+    return true;
+  } finally {
+    setTimeout(() => {
+      finalizandoCronoLock = false;
+    }, 500);
   }
-
-  cronoAtual = null;
-  ultimoEstadoCronoRenderizado = null;
-  document.getElementById("mamaManual").value = "";
-  document.getElementById("mlManual").value = "";
-  document.getElementById("obsManual").value = "";
-  document.querySelectorAll(".tag-obs-btn").forEach(btn => btn.classList.remove("selecionada"));
-  salvar();
-  atualizarCronometroVisual();
-  atualizarTela();
-  return true;
 }
 
 document.getElementById("btnStartMamada").addEventListener("click", () => {
@@ -2068,6 +2088,7 @@ document.getElementById("btnStartMamada").addEventListener("click", () => {
   const mamaPreSelecionada = opcoesMamaLista.includes(val) ? val : "";
   const mlPre = document.getElementById("mlManual").value || "";
   const obsPre = document.getElementById("obsManual").value.trim();
+  window.ultimoLimpoCronoMs = 0;
   cronoAtual = {
     tipo: "Mamou",
     inicio: Date.now(),
@@ -2089,6 +2110,7 @@ document.getElementById("btnStartSoneca").addEventListener("click", () => {
   const dormiuId = inicioTs + Math.floor(Math.random() * 999);
   const tipoSonoLabel = ehHorarioNoturno(inicioDate) ? "Sono noturno" : "Soneca";
 
+  window.ultimoLimpoCronoMs = 0;
   cronoAtual = {
     tipo: "Soneca",
     inicio: inicioTs,
@@ -2111,20 +2133,29 @@ document.getElementById("btnStartSoneca").addEventListener("click", () => {
 });
 
 document.getElementById("btnCancelarCrono").addEventListener("click", () => {
+  // Remove o registro "Dormiu" iniciado junto com o cronômetro cancelado para não travar a contagem
+  if (cronoAtual && cronoAtual.dormiuId) {
+    registros = registros.filter(r => r.id !== cronoAtual.dormiuId);
+  }
   cronoAtual = null;
   ultimoEstadoCronoRenderizado = null;
+  window.ultimoLimpoCronoMs = Date.now();
   salvar();
   atualizarCronometroVisual();
+  atualizarTela();
 });
 
 document.getElementById("btnFinalizarCrono").addEventListener("click", () => {
-  const horaManual = document.getElementById("horaManual").value;
-  if (horaManual) {
+  const inputHoraEl = document.getElementById("horaManual");
+  const horaManual = inputHoraEl ? inputHoraEl.value : "";
+  if (horaManual && /^\d{2}:\d{2}$/.test(horaManual)) {
     const [hh, mm] = horaManual.split(":").map(Number);
     const dataFimManual = new Date();
     dataFimManual.setHours(hh, mm, 0, 0);
+    if (cronoAtual && dataFimManual.getTime() < cronoAtual.inicio - 12 * 3600000) {
+      dataFimManual.setDate(dataFimManual.getDate() + 1);
+    }
     concluirCronometroAtivo(dataFimManual);
-    document.getElementById("horaManual").value = "";
   } else {
     concluirCronometroAtivo();
   }
@@ -2410,57 +2441,100 @@ function abrirEditorHorario(id) {
   atualizarTela();
 }
 
-function sincronizarParSonoVinculado(regEditado) {
-  const mesmosDiaOrdenados = registros
-    .filter(r => r.data === regEditado.data)
-    .sort((a, b) => (a.timestamp || a.id) - (b.timestamp || b.id));
+function extrairNotasExtrasObs(obsTexto, mamaAtual, mlAtual) {
+  if (!obsTexto) return [];
+  return obsTexto
+    .split("•")
+    .map(p => p.trim())
+    .filter(p => {
+      if (!p) return false;
+      if (/^Duração:/i.test(p)) return false;
+      if (/^Dormiu por /i.test(p)) return false;
+      if (p === "Soneca" || p === "Sono noturno") return false;
+      if (mamaAtual && p === mamaAtual) return false;
+      if (mlAtual && p === `${mlAtual}ml`) return false;
+      if (opcoesLocalSonoLista.some(loc => p.toLowerCase() === loc.toLowerCase())) return false;
+      return true;
+    });
+}
 
-  const idx = mesmosDiaOrdenados.findIndex(r => r.id === regEditado.id);
+function sincronizarParSonoVinculado(regEditado) {
+  // Procura em TODOS os registros (funciona mesmo cruzando a meia-noite!)
+  const todosOrdenados = [...registros].sort((a, b) => (a.timestamp || a.id) - (b.timestamp || b.id));
+  const idx = todosOrdenados.findIndex(r => r.id === regEditado.id);
   if (idx === -1) return;
 
   // Caso 1: Editou "Acordou" -> procura o "Dormiu" imediatamente anterior
   if (ehEventoDespertar(regEditado.evento)) {
-    const regDormiuAnterior = [...mesmosDiaOrdenados.slice(0, idx)]
-      .reverse()
-      .find(r => ehEventoDormir(r.evento));
+    let regDormiuAnterior = null;
+    for (let i = idx - 1; i >= 0; i--) {
+      if (ehEventoDespertar(todosOrdenados[i].evento)) break;
+      if (ehEventoDormir(todosOrdenados[i].evento)) {
+        regDormiuAnterior = todosOrdenados[i];
+        break;
+      }
+    }
 
     if (regDormiuAnterior) {
       const tsInicio = regDormiuAnterior.timestamp || regDormiuAnterior.id;
       const tsFim = regEditado.timestamp || regEditado.id;
-      const novaDuracao = Math.max(1, Math.round((tsFim - tsInicio) / 60000));
+      if (tsFim > tsInicio) {
+        const divisao = dividirSonoDiaNoite(tsInicio, tsFim);
+        const novaDuracao = divisao.total;
+        const tipoSonoLabel = divisao.minutosNoturno >= divisao.minutosDiurno ? "Sono noturno" : "Soneca";
 
-      regDormiuAnterior.duracaoMinutos = novaDuracao;
-      const tipoSonoLabel = regDormiuAnterior.tipoSono || (ehHorarioNoturno(new Date(tsInicio)) ? "Sono noturno" : "Soneca");
-      const partesDormiu = [tipoSonoLabel, `Duração: ${formatarDuracao(novaDuracao)}`];
-      if (regDormiuAnterior.localSono) partesDormiu.push(regDormiuAnterior.localSono);
-      regDormiuAnterior.obs = partesDormiu.join(" • ");
+        regDormiuAnterior.duracaoMinutos = novaDuracao;
+        regDormiuAnterior.tipoSono = tipoSonoLabel;
+        const extrasDormiu = extrairNotasExtrasObs(regDormiuAnterior.obs, "", "");
+        const partesDormiu = [tipoSonoLabel, `Duração: ${formatarDuracao(novaDuracao)}`];
+        if (regDormiuAnterior.localSono) partesDormiu.push(regDormiuAnterior.localSono);
+        partesDormiu.push(...extrasDormiu);
+        regDormiuAnterior.obs = partesDormiu.join(" • ");
 
-      const partesAcordou = [`Dormiu por ${formatarDuracao(novaDuracao)}`];
-      if (regDormiuAnterior.localSono) partesAcordou.push(regDormiuAnterior.localSono.toLowerCase());
-      regEditado.obs = partesAcordou.join(" • ");
+        regEditado.duracaoMinutos = novaDuracao;
+        const extrasAcordou = extrairNotasExtrasObs(regEditado.obs, "", "");
+        const partesAcordou = [`Dormiu por ${formatarDuracao(novaDuracao)}`];
+        if (regDormiuAnterior.localSono) partesAcordou.push(regDormiuAnterior.localSono.toLowerCase());
+        partesAcordou.push(...extrasAcordou);
+        regEditado.obs = partesAcordou.join(" • ");
+      }
     }
   }
 
   // Caso 2: Editou "Dormiu" -> procura o "Acordou" imediatamente posterior
   if (ehEventoDormir(regEditado.evento)) {
-    const regAcordouPosterior = mesmosDiaOrdenados
-      .slice(idx + 1)
-      .find(r => ehEventoDespertar(r.evento));
+    let regAcordouPosterior = null;
+    for (let i = idx + 1; i < todosOrdenados.length; i++) {
+      if (ehEventoDormir(todosOrdenados[i].evento)) break;
+      if (ehEventoDespertar(todosOrdenados[i].evento)) {
+        regAcordouPosterior = todosOrdenados[i];
+        break;
+      }
+    }
 
     if (regAcordouPosterior) {
       const tsInicio = regEditado.timestamp || regEditado.id;
       const tsFim = regAcordouPosterior.timestamp || regAcordouPosterior.id;
-      const novaDuracao = Math.max(1, Math.round((tsFim - tsInicio) / 60000));
+      if (tsFim > tsInicio) {
+        const divisao = dividirSonoDiaNoite(tsInicio, tsFim);
+        const novaDuracao = divisao.total;
+        const tipoSonoLabel = divisao.minutosNoturno >= divisao.minutosDiurno ? "Sono noturno" : "Soneca";
 
-      regEditado.duracaoMinutos = novaDuracao;
-      const tipoSonoLabel = regEditado.tipoSono || (ehHorarioNoturno(new Date(tsInicio)) ? "Sono noturno" : "Soneca");
-      const partesDormiu = [tipoSonoLabel, `Duração: ${formatarDuracao(novaDuracao)}`];
-      if (regEditado.localSono) partesDormiu.push(regEditado.localSono);
-      regEditado.obs = partesDormiu.join(" • ");
+        regEditado.duracaoMinutos = novaDuracao;
+        regEditado.tipoSono = tipoSonoLabel;
+        const extrasDormiu = extrairNotasExtrasObs(regEditado.obs, "", "");
+        const partesDormiu = [tipoSonoLabel, `Duração: ${formatarDuracao(novaDuracao)}`];
+        if (regEditado.localSono) partesDormiu.push(regEditado.localSono);
+        partesDormiu.push(...extrasDormiu);
+        regEditado.obs = partesDormiu.join(" • ");
 
-      const partesAcordou = [`Dormiu por ${formatarDuracao(novaDuracao)}`];
-      if (regEditado.localSono) partesAcordou.push(regEditado.localSono.toLowerCase());
-      regAcordouPosterior.obs = partesAcordou.join(" • ");
+        regAcordouPosterior.duracaoMinutos = novaDuracao;
+        const extrasAcordou = extrairNotasExtrasObs(regAcordouPosterior.obs, "", "");
+        const partesAcordou = [`Dormiu por ${formatarDuracao(novaDuracao)}`];
+        if (regEditado.localSono) partesAcordou.push(regEditado.localSono.toLowerCase());
+        partesAcordou.push(...extrasAcordou);
+        regAcordouPosterior.obs = partesAcordou.join(" • ");
+      }
     }
   }
 }
@@ -2472,17 +2546,33 @@ function salvarEdicaoRegistro(id) {
   const inputDuracao = document.getElementById(`input-duracao-${id}`);
   const inputObs = document.getElementById(`input-obs-${id}`);
 
-  if (!inputHora || !inputHora.value) return;
+  if (!inputHora || !/^\d{2}:\d{2}$/.test(inputHora.value)) return;
 
   const reg = registros.find(r => r.id === id);
   if (!reg) return;
 
+  const tsFimAntigo = reg.timestamp || reg.id;
+  const duracaoAntiga = Number(reg.duracaoMinutos) || 0;
   const horaMudou = reg.horario !== inputHora.value;
-  const obsAntiga = reg.obs;
 
   const [hh, mm] = inputHora.value.split(":").map(Number);
-  const dataBase = new Date(reg.timestamp || reg.id);
+  const dataBase = new Date(tsFimAntigo);
   dataBase.setHours(hh, mm, 0, 0);
+
+  const temInputDuracao = inputDuracao && inputDuracao.value !== "";
+  const duracaoDigitada = temInputDuracao ? Math.max(0, Number(inputDuracao.value)) : duracaoAntiga;
+  const duracaoInputMudou = temInputDuracao && duracaoDigitada !== duracaoAntiga;
+
+  let novaDuracao = duracaoDigitada;
+
+  // Se editou o horário final de uma mamada cronometrada (sem mexer manualmente no campo min), recalcula a duração
+  if ((selectEvento?.value || reg.evento) === "Mamou" && horaMudou && !duracaoInputMudou && duracaoAntiga > 0) {
+    const tsInicioEstimado = tsFimAntigo - duracaoAntiga * 60000;
+    const diffNovoMin = Math.round((dataBase.getTime() - tsInicioEstimado) / 60000);
+    if (diffNovoMin >= 1 && diffNovoMin <= 180) {
+      novaDuracao = diffNovoMin;
+    }
+  }
 
   reg.horario = inputHora.value;
   reg.timestamp = dataBase.getTime();
@@ -2492,7 +2582,6 @@ function salvarEdicaoRegistro(id) {
     reg.evento = selectEvento.value;
   }
 
-  const novaDuracao = inputDuracao && inputDuracao.value !== "" ? Math.max(0, Number(inputDuracao.value)) : (reg.duracaoMinutos || 0);
   reg.duracaoMinutos = novaDuracao;
 
   const extraVal = selectExtra ? selectExtra.value : "";
@@ -2509,30 +2598,31 @@ function salvarEdicaoRegistro(id) {
   }
 
   const obsDigitada = inputObs ? inputObs.value.trim() : "";
-  if (obsDigitada) {
-    reg.obs = obsDigitada;
-  } else {
+  if (reg.evento === "Mamou") {
     const partes = [];
-    if (reg.evento === "Mamou") {
-      if (novaDuracao > 0) partes.push(`Duração: ${formatarDuracao(novaDuracao)}`);
-      if (reg.mama) partes.push(reg.mama);
-      if (reg.ml) partes.push(`${reg.ml}ml`);
-    } else if (reg.evento === "Dormiu") {
-      partes.push(reg.tipoSono);
-      if (novaDuracao > 0) partes.push(`Duração: ${formatarDuracao(novaDuracao)}`);
-      if (reg.localSono) partes.push(reg.localSono);
-    }
+    if (novaDuracao > 0) partes.push(`Duração: ${formatarDuracao(novaDuracao)}`);
+    if (reg.mama) partes.push(reg.mama);
+    if (reg.ml) partes.push(`${reg.ml}ml`);
+    partes.push(...extrairNotasExtrasObs(obsDigitada, reg.mama, reg.ml));
     reg.obs = partes.join(" • ");
+  } else if (reg.evento === "Dormiu") {
+    const partes = [reg.tipoSono];
+    if (novaDuracao > 0) partes.push(`Duração: ${formatarDuracao(novaDuracao)}`);
+    if (reg.localSono) partes.push(reg.localSono);
+    partes.push(...extrairNotasExtrasObs(obsDigitada, "", ""));
+    reg.obs = partes.join(" • ");
+  } else {
+    reg.obs = obsDigitada;
   }
 
-  // Se o horário mudou e o usuário não escreveu uma observação customizada diferente da antiga, recalcula o par Dormiu <-> Acordou
-  if (horaMudou && obsDigitada === obsAntiga) {
+  // Sempre recalcula o par Dormiu <-> Acordou quando o horário mudar
+  if (horaMudou && (ehEventoDormir(reg.evento) || ehEventoDespertar(reg.evento))) {
     sincronizarParSonoVinculado(reg);
   }
 
   editandoRegistroId = null;
   salvar();
-  atualizarTela();
+  atualizarTela();f
 }
 
 function escaparHtmlAttr(texto) {
@@ -2640,6 +2730,37 @@ function montarListaRegistros(lista) {
 }
 
 // Emparelha Dormiu -> Acordou mesmo atravessando a meia-noite (ex: 22:40 -> 05:16)
+function ehHorarioNoturno(dataObj) {
+  const h = dataObj.getHours();
+  return h >= 19 || h < 6;
+}
+
+// Divide qualquer sono exatamente pelos minutos entre 06h–18h59 (Dia) e 19h–05h59 (Noite)
+function dividirSonoDiaNoite(tsInicio, tsFim) {
+  if (!tsFim || !tsInicio || tsFim <= tsInicio) {
+    return { minutosDiurno: 0, minutosNoturno: 0, total: 0 };
+  }
+
+  let minutosDiurno = 0;
+  let minutosNoturno = 0;
+  const total = Math.min(Math.max(1, Math.round((tsFim - tsInicio) / 60000)), 1440);
+
+  for (let i = 0; i < total; i++) {
+    const h = new Date(tsInicio + i * 60000).getHours();
+    if (h >= 19 || h < 6) {
+      minutosNoturno++;
+    } else {
+      minutosDiurno++;
+    }
+  }
+
+  return {
+    minutosDiurno,
+    minutosNoturno,
+    total: minutosDiurno + minutosNoturno
+  };
+}
+
 function extrairBlocosSonoCompletos() {
   const todosOrdenados = [...registros].sort((a, b) => (a.timestamp || a.id) - (b.timestamp || b.id));
   const blocos = [];
@@ -2663,29 +2784,64 @@ function extrairBlocosSonoCompletos() {
     if (despertarPar) {
       const tsFim = despertarPar.timestamp || despertarPar.id;
       const diffCalc = Math.round((tsFim - tsInicio) / 60000);
-      const duracao = atual.duracaoMinutos > 0 ? atual.duracaoMinutos : (diffCalc > 0 && diffCalc < 900 ? diffCalc : 0);
-      const ehNoturno = atual.tipoSono === "Sono noturno" || ehHorarioNoturno(new Date(tsInicio));
-
-      blocos.push({
-        dataCredito: despertarPar.data,
-        tsInicio,
-        tsFim,
-        duracao,
-        ehNoturno
-      });
+      // Recalcula sempre pelos horários reais de início e fim (sem usar duração antiga travada)
+      if (diffCalc > 0 && diffCalc <= 960) {
+        const divisao = dividirSonoDiaNoite(tsInicio, tsFim);
+        blocos.push({
+          dataCredito: despertarPar.data,
+          tsInicio,
+          tsFim,
+          duracao: divisao.total,
+          minutosDiurno: divisao.minutosDiurno,
+          minutosNoturno: divisao.minutosNoturno,
+          ehNoturno: divisao.minutosNoturno >= divisao.minutosDiurno
+        });
+      }
     } else if (atual.duracaoMinutos > 0) {
-      const ehNoturno = atual.tipoSono === "Sono noturno" || ehHorarioNoturno(new Date(tsInicio));
+      const tsFimEstimado = tsInicio + atual.duracaoMinutos * 60000;
+      const divisao = dividirSonoDiaNoite(tsInicio, tsFimEstimado);
       blocos.push({
         dataCredito: atual.data,
         tsInicio,
-        tsFim: tsInicio + atual.duracaoMinutos * 60000,
-        duracao: atual.duracaoMinutos,
-        ehNoturno
+        tsFim: tsFimEstimado,
+        duracao: divisao.total,
+        minutosDiurno: divisao.minutosDiurno,
+        minutosNoturno: divisao.minutosNoturno,
+        ehNoturno: divisao.minutosNoturno >= divisao.minutosDiurno
       });
     }
   }
 
   return blocos;
+}
+
+function calcularMetricasDia(alvoDia) {
+  const dataStr = typeof alvoDia === "string"
+    ? alvoDia
+    : (alvoDia[0]?.data || dataLocal(new Date()));
+
+  const listaDia = registros.filter(r => r.data === dataStr);
+  const mamadas = listaDia.filter(r => r.evento === "Mamou").length;
+  const fraldas = listaDia.filter(r =>
+    r.evento === "Xixi" || r.evento === "Cocô" || r.evento === "Xixi + Cocô"
+  ).length;
+
+  const blocosDia = extrairBlocosSonoCompletos().filter(b => b.dataCredito === dataStr);
+  const sonoNoturnoMin = blocosDia.reduce((acc, b) => acc + b.minutosNoturno, 0);
+  const sonoDiurnoMin = blocosDia.reduce((acc, b) => acc + b.minutosDiurno, 0);
+  const totalMinutosSono = sonoNoturnoMin + sonoDiurnoMin;
+
+  const qtdDormiuDia = listaDia.filter(r => ehEventoDormir(r.evento)).length;
+  const qtdSono = Math.max(blocosDia.length, qtdDormiuDia);
+
+  return {
+    mamadas,
+    fraldas,
+    qtdSono,
+    totalMinutosSono,
+    sonoDiurnoMin,
+    sonoNoturnoMin
+  };
 }
 
 function calcularMetricasDia(alvoDia) {
@@ -2782,9 +2938,8 @@ function calcularPadroesCalibradosBebe() {
   // 4. Médias de sono diurno vs noturno nos dias com registro
   const diasUnicos = [...new Set(registros.map(r => r.data))];
   const qtdDias = Math.max(1, diasUnicos.length);
-  const totalDiurnoGeral = blocosSono.filter(b => !b.ehNoturno).reduce((a, b) => a + b.duracao, 0);
-  const totalNoturnoGeral = blocosSono.filter(b => b.ehNoturno).reduce((a, b) => a + b.duracao, 0);
-
+ const totalDiurnoGeral = blocosSono.reduce((a, b) => a + (b.minutosDiurno || 0), 0);
+  const totalNoturnoGeral = blocosSono.reduce((a, b) => a + (b.minutosNoturno || 0), 0);
   return {
     calibradoSono,
     amostrasSono: janelasReais.length,
