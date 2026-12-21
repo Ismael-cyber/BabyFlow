@@ -868,3 +868,952 @@ if (navigator.onLine) {
   setInterval(garantirBotaoTrocarCrono, 800);
   garantirBotaoTrocarCrono();
 })();
+
+// ---------------------------------------------------------
+// AGENDA AVANÇADA: DEMAIS / OUTRO, REPETIÇÃO POR DIAS/HORAS
+// E CONTROLE INDIVIDUAL DE CADA DOSE / LEMBRETE
+// ---------------------------------------------------------
+(function () {
+  const RE_DOSE = /\[DOSE:([a-z0-9]+):(\d+)\/(\d+):([^:\]]+):(\d+)d(:ROT)?\]/i;
+  const RE_DADO = /\[DADO:(\d{2}:\d{2})(?::(\d+))?\]/i;
+  const MAX_DOSES_POR_SERIE = 120;
+  let renderizandoExtraAgenda = false;
+
+  function esc(txt) {
+    return typeof escaparHtmlSeguro === "function"
+      ? escaparHtmlSeguro(txt)
+      : String(txt || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+  }
+
+  function hojeDataStr() {
+    return typeof dataLocal === "function" ? dataLocal(new Date()) : new Date().toISOString().slice(0, 10);
+  }
+
+  function horaAtualStr() {
+    return typeof formatarHora === "function" ? formatarHora(new Date()) : new Date().toTimeString().slice(0, 5);
+  }
+
+  function parseData(str) {
+    if (typeof parseDataLocal === "function") return parseDataLocal(str);
+    const [a, m, d] = String(str || hojeDataStr()).split("-").map(Number);
+    return new Date(a, (m || 1) - 1, d || 1, 0, 0, 0, 0);
+  }
+
+  function formatarDataCurtaBR(dataStr) {
+    const p = String(dataStr || "").split("-");
+    return p.length === 3 ? `${p[2]}/${p[1]}` : dataStr;
+  }
+
+  function injetarEstilosAgendaDoses() {
+    if (document.getElementById("bf-estilos-agenda-doses")) return;
+    const style = document.createElement("style");
+    style.id = "bf-estilos-agenda-doses";
+    style.textContent = `
+      .bf-agenda-box {
+        background: var(--card-bg, #FFFFFF);
+        border: 1px solid var(--borda-sutil, #C8BCAA);
+        border-radius: 16px;
+        padding: 14px;
+        margin: 12px 0;
+        color: var(--texto, #2C3A47);
+      }
+      .bf-agenda-box summary {
+        cursor: pointer;
+        font-weight: 700;
+        font-size: 14px;
+        list-style: none;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .bf-agenda-box summary::-webkit-details-marker { display: none; }
+      .bf-form-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        margin-top: 12px;
+      }
+      .bf-form-grid .bf-full { grid-column: 1 / -1; }
+      @media (max-width: 560px) {
+        .bf-form-grid { grid-template-columns: 1fr; }
+      }
+      .bf-campo {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .bf-campo input,
+      .bf-campo select {
+        padding: 9px 10px;
+        border-radius: 10px;
+        border: 1px solid var(--borda-sutil, #C8BCAA);
+        background: var(--bg, #F5F1E8);
+        color: var(--texto, #2C3A47);
+        font-size: 13.5px;
+        font-family: inherit;
+      }
+      .bf-check-linha {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .bf-preview-box {
+        background: var(--azul-suave, rgba(99, 123, 139, 0.12));
+        color: var(--azul-sereno, #637B8B);
+        border-radius: 10px;
+        padding: 9px 11px;
+        font-size: 12.5px;
+        font-weight: 600;
+        line-height: 1.4;
+      }
+      .bf-dose-lista {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-top: 8px;
+      }
+      .bf-dose-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        padding: 9px 11px;
+        border-radius: 12px;
+        border: 1px solid var(--borda-sutil, #C8BCAA);
+        border-left: 4px solid var(--azul-sereno, #637B8B);
+        background: var(--bg, #F5F1E8);
+        font-size: 12.5px;
+      }
+      .bf-dose-item.atrasada {
+        border-left-color: #C0392B;
+        background: rgba(192, 57, 43, 0.08);
+      }
+      .bf-dose-item.proxima {
+        border-left-color: #D48A29;
+        background: rgba(212, 138, 41, 0.1);
+      }
+      .bf-dose-item.feita {
+        border-left-color: #2E8B57;
+        opacity: 0.78;
+      }
+      .bf-dose-info {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 150px;
+        flex: 1;
+      }
+      .bf-dose-info small { color: var(--cinza, #667); font-size: 11.5px; }
+      .bf-btn-mini {
+        border: 1px solid var(--azul-sereno, #637B8B);
+        background: var(--azul-sereno, #637B8B);
+        color: #FFFFFF;
+        padding: 6px 11px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .bf-btn-mini.sec {
+        background: transparent;
+        color: var(--texto, #2C3A47);
+        border-color: var(--borda-sutil, #C8BCAA);
+      }
+      .bf-btn-mini.perigo {
+        background: transparent;
+        color: #C0392B;
+        border-color: #C0392B;
+      }
+      .bf-serie-item {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        padding: 8px 10px;
+        border-radius: 10px;
+        border: 1px solid var(--borda-sutil, #C8BCAA);
+        background: var(--bg, #F5F1E8);
+        font-size: 12.5px;
+      }
+      .bf-extra-inline {
+        display: none;
+        flex-direction: column;
+        gap: 6px;
+        margin-top: 6px;
+        padding: 8px 10px;
+        border-radius: 10px;
+        background: var(--azul-suave, rgba(99, 123, 139, 0.1));
+        border: 1px dashed var(--azul-sereno, #637B8B);
+      }
+      .bf-extra-inline.visivel { display: flex; }
+      .bf-feedback-ok {
+        font-size: 12.5px;
+        font-weight: 700;
+        color: #2E8B57;
+        margin-top: 6px;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function parseInfoDose(ev) {
+    const obs = String(ev?.obs || "");
+    const m = obs.match(RE_DOSE);
+    if (!m) return null;
+    const md = obs.match(RE_DADO);
+    return {
+      grupoId: m[1],
+      num: Number(m[2]),
+      total: Number(m[3]),
+      freq: m[4],
+      dias: Number(m[5]),
+      logRotina: Boolean(m[6]),
+      dadoHora: md ? md[1] : null,
+      rotinaId: md && md[2] ? Number(md[2]) : 0
+    };
+  }
+
+  function limparTagsDoseObs(obs) {
+    return String(obs || "")
+      .replace(/\s*•?\s*\[DOSE:[^\]]+\]/gi, "")
+      .replace(/\s*•?\s*\[DADO:[^\]]+\]/gi, "")
+      .replace(/^\s*•\s*|\s*•\s*$/g, "")
+      .trim();
+  }
+
+  function labelQuem(quem) {
+    if (quem === "bebe") return "Bebê";
+    if (quem === "mae") return "Mamãe";
+    if (quem === "demais") return "Demais";
+    if (quem === "outro") return "Outro";
+    return quem || "Bebê";
+  }
+
+  function gerarListaDoses(dataInicioStr, horaInicioStr, qtdDias, intervaloHoras) {
+    const dias = Math.max(1, Math.min(60, Number(qtdDias) || 1));
+    const intervalo = Math.max(0, Number(intervaloHoras) || 0);
+    const [hh, mm] = String(horaInicioStr || "08:00").split(":").map(Number);
+    const inicio = parseData(dataInicioStr);
+    inicio.setHours(Number.isFinite(hh) ? hh : 8, Number.isFinite(mm) ? mm : 0, 0, 0);
+
+    const doses = [];
+    if (intervalo <= 0) {
+      for (let i = 0; i < dias && doses.length < MAX_DOSES_POR_SERIE; i++) {
+        const dt = new Date(inicio);
+        dt.setDate(dt.getDate() + i);
+        doses.push(dt);
+      }
+    } else {
+      const limiteMs = inicio.getTime() + dias * 24 * 3600000;
+      let ts = inicio.getTime();
+      while (ts < limiteMs && doses.length < MAX_DOSES_POR_SERIE) {
+        doses.push(new Date(ts));
+        ts += intervalo * 3600000;
+      }
+    }
+    return doses;
+  }
+
+  function textoPreviewSerie(dataInicioStr, horaInicioStr, modoRep, qtdDias, intervaloHoras) {
+    if (modoRep === "unico") return "Será criado 1 evento único na agenda.";
+    if (modoRep === "semanal" || modoRep === "mensal" || modoRep === "anual") {
+      return "Evento recorrente adicionado no formato padrão da agenda.";
+    }
+    const interval = modoRep === "intervalo-horas" ? Number(intervaloHoras || 8) : 0;
+    const lista = gerarListaDoses(dataInicioStr, horaInicioStr, qtdDias, interval);
+    if (lista.length === 0) return "Informe data, hora e dias válidos.";
+    const first = lista[0];
+    const last = lista[lista.length - 1];
+    const fStr = `${formatarDataCurtaBR(dataLocal(first))} às ${formatarHora(first)}`;
+    const lStr = `${formatarDataCurtaBR(dataLocal(last))} às ${formatarHora(last)}`;
+    const avisoLim = lista.length >= MAX_DOSES_POR_SERIE ? " (limite de 120 por vez)" : "";
+    const freqTxt = interval > 0 ? `de ${interval} em ${interval}h` : "1x por dia";
+    return `Serão criados ${lista.length} lembretes individuais (${freqTxt} por ${qtdDias} dia(s))${avisoLim}: início em ${fStr} e último em ${lStr}.`;
+  }
+
+  function criarEventosAgendaCustom({ quem, nomeOutro, titulo, dataInicio, horaInicio, repeticao, qtdDias, intervaloHoras, obs, logRotina }) {
+    if (typeof compromissos === "undefined" || !Array.isArray(compromissos)) {
+      alert("Aguarde o aplicativo terminar de carregar a agenda.");
+      return null;
+    }
+    const tit = String(titulo || "").trim();
+    if (!tit || !dataInicio) {
+      alert("Preencha pelo menos o título e a data.");
+      return null;
+    }
+
+    const quemFinal = quem || "bebe";
+    const outroTrim = String(nomeOutro || "").trim();
+    const prefixoQuem =
+      quemFinal === "outro" && outroTrim
+        ? `Para: ${outroTrim}`
+        : quemFinal === "demais"
+        ? "Para: Demais"
+        : quemFinal === "outro"
+        ? "Para: Outro"
+        : "";
+
+    const obsBasePartes = [];
+    if (prefixoQuem) obsBasePartes.push(prefixoQuem);
+    if (obs && String(obs).trim()) obsBasePartes.push(String(obs).trim());
+    const obsBase = obsBasePartes.join(" • ");
+
+    const ehSerie = repeticao === "por-dias" || repeticao === "intervalo-horas";
+    if (!ehSerie) {
+      const novo = {
+        id: `ag-${Date.now().toString(36)}-${Math.floor(Math.random() * 999)}`,
+        quem: quemFinal,
+        data: dataInicio,
+        hora: horaInicio || "",
+        repeticao: repeticao || "unico",
+        titulo: tit,
+        obs: obsBase
+      };
+      compromissos.push(novo);
+      if (typeof salvar === "function") salvar();
+      if (typeof atualizarTela === "function") atualizarTela();
+      return { qtd: 1, resumo: `Evento "${tit}" adicionado!` };
+    }
+
+    const interval = repeticao === "intervalo-horas" ? Math.max(1, Number(intervaloHoras) || 8) : 0;
+    const dias = Math.max(1, Math.min(60, Number(qtdDias) || 1));
+    const datasDoses = gerarListaDoses(dataInicio, horaInicio || "08:00", dias, interval);
+    const grupoId = `s${Date.now().toString(36)}`;
+    const total = datasDoses.length;
+    const freqTag = interval > 0 ? `${interval}h` : "1x";
+    const rotTag = logRotina ? ":ROT" : "";
+
+    datasDoses.forEach((dt, idx) => {
+      const num = idx + 1;
+      const tagDose = `[DOSE:${grupoId}:${num}/${total}:${freqTag}:${dias}d${rotTag}]`;
+      const obsFinal = [obsBase, tagDose].filter(Boolean).join(" • ");
+      compromissos.push({
+        id: `dose-${grupoId}-${String(num).padStart(3, "0")}`,
+        quem: quemFinal,
+        data: dataLocal(dt),
+        hora: formatarHora(dt),
+        repeticao: "unico",
+        titulo: tit,
+        obs: obsFinal
+      });
+    });
+
+    if (typeof salvar === "function") salvar();
+    if (typeof atualizarTela === "function") atualizarTela();
+    return { qtd: total, resumo: `${total} lembrete(s) de "${tit}" criados na agenda!` };
+  }
+
+  window.marcarDoseAgendaComoDada = function (doseId) {
+    if (typeof compromissos === "undefined") return;
+    const ev = compromissos.find(c => String(c.id) === String(doseId));
+    if (!ev) return;
+    const info = parseInfoDose(ev);
+    if (!info || info.dadoHora) return;
+
+    let rotinaId = 0;
+    if (info.logRotina && typeof registrar === "function") {
+      rotinaId = Date.now() + Math.floor(Math.random() * 999);
+      const nota = limparTagsDoseObs(ev.obs);
+      registrar("Vitamina / Remédio", {
+        idCustom: rotinaId,
+        dataCustom: new Date(),
+        remedioNomeCustom: `${ev.titulo} (${ev.hora || "dose"})`,
+        obsCustom: `${ev.titulo} • Dose ${info.num}/${info.total} (prevista ${ev.hora})${nota ? ` • ${nota}` : ""}`
+      });
+    }
+
+    const horaDada = horaAtualStr();
+    ev.obs = `${String(ev.obs || "").trim()} • [DADO:${horaDada}:${rotinaId}]`.replace(/^\s*•\s*/, "");
+    if (typeof salvar === "function") salvar();
+    if (typeof atualizarTela === "function") atualizarTela();
+  };
+
+  window.desfazerDoseAgenda = function (doseId) {
+    if (typeof compromissos === "undefined") return;
+    const ev = compromissos.find(c => String(c.id) === String(doseId));
+    if (!ev) return;
+    const info = parseInfoDose(ev);
+    if (!info || !info.dadoHora) return;
+
+    if (info.rotinaId > 0 && typeof registros !== "undefined" && Array.isArray(registros)) {
+      registros = registros.filter(r => Number(r.id) !== info.rotinaId);
+    }
+    ev.obs = String(ev.obs || "").replace(/\s*•?\s*\[DADO:[^\]]+\]/gi, "").trim();
+    if (typeof salvar === "function") salvar();
+    if (typeof atualizarTela === "function") atualizarTela();
+  };
+
+  window.removerSerieAgenda = function (grupoId) {
+    if (typeof compromissos === "undefined") return;
+    if (!confirm("Remover TODOS os horários/doses desta série da agenda?")) return;
+    compromissos = compromissos.filter(c => parseInfoDose(c)?.grupoId !== grupoId);
+    if (typeof salvar === "function") salvar();
+    if (typeof atualizarTela === "function") atualizarTela();
+  };
+
+  function obterDosesDoDia(dataStr) {
+    if (typeof compromissos === "undefined" || !Array.isArray(compromissos)) return [];
+    return compromissos
+      .filter(c => c.data === dataStr && parseInfoDose(c))
+      .map(c => ({ ev: c, info: parseInfoDose(c) }))
+      .sort((a, b) => String(a.ev.hora || "").localeCompare(String(b.ev.hora || "")));
+  }
+
+  function obterSeriesAtivas() {
+    if (typeof compromissos === "undefined" || !Array.isArray(compromissos)) return [];
+    const mapa = new Map();
+    for (const c of compromissos) {
+      const info = parseInfoDose(c);
+      if (!info) continue;
+      if (!mapa.has(info.grupoId)) {
+        mapa.set(info.grupoId, {
+          grupoId: info.grupoId,
+          titulo: c.titulo,
+          quem: c.quem,
+          freq: info.freq,
+          dias: info.dias,
+          total: info.total,
+          feitas: 0,
+          dataIni: c.data,
+          dataFim: c.data
+        });
+      }
+      const s = mapa.get(info.grupoId);
+      if (info.dadoHora) s.feitas++;
+      if (c.data < s.dataIni) s.dataIni = c.data;
+      if (c.data > s.dataFim) s.dataFim = c.data;
+    }
+    return [...mapa.values()].sort((a, b) => b.dataFim.localeCompare(a.dataFim));
+  }
+
+  function statusDoseAgora(ev, info) {
+    if (info.dadoHora) return "feita";
+    const agora = new Date();
+    if (ev.data !== dataLocal(agora)) return "futura";
+    const [hh, mm] = String(ev.hora || "00:00").split(":").map(Number);
+    const diffMin = (hh * 60 + mm) - (agora.getHours() * 60 + agora.getMinutes());
+    if (diffMin < -10) return "atrasada";
+    if (diffMin <= 30) return "proxima";
+    return "futura";
+  }
+
+  function renderizarItensDoseHtml(itens) {
+    return itens.map(({ ev, info }) => {
+      const st = statusDoseAgora(ev, info);
+      const nota = limparTagsDoseObs(ev.obs);
+      const badgeStatus =
+        st === "feita"
+          ? `Dado às ${info.dadoHora}`
+          : st === "atrasada"
+          ? "Atrasada — pendente"
+          : st === "proxima"
+          ? "Hora chegando / agora"
+          : `Prevista (${labelQuem(ev.quem)})`;
+      const botaoHtml =
+        st === "feita"
+          ? `<button type="button" class="bf-btn-mini sec" data-bf-desfazer="${esc(ev.id)}">Desfazer</button>`
+          : `<button type="button" class="bf-btn-mini" data-bf-dar="${esc(ev.id)}">Marcar dado</button>`;
+      return `
+        <div class="bf-dose-item ${st}">
+          <div class="bf-dose-info">
+            <strong>${esc(ev.hora || "--:--")} • ${esc(ev.titulo)} (${info.num}/${info.total})</strong>
+            <small>${esc(badgeStatus)}${nota ? ` • ${esc(nota)}` : ""}</small>
+          </div>
+          ${botaoHtml}
+        </div>
+      `;
+    }).join("");
+  }
+
+  function conectarBotoesDose(container) {
+    if (!container) return;
+    container.querySelectorAll("[data-bf-dar]").forEach(btn => {
+      btn.addEventListener("click", () => window.marcarDoseAgendaComoDada(btn.dataset.bfDar));
+    });
+    container.querySelectorAll("[data-bf-desfazer]").forEach(btn => {
+      btn.addEventListener("click", () => window.desfazerDoseAgenda(btn.dataset.bfDesfazer));
+    });
+    container.querySelectorAll("[data-bf-remover-serie]").forEach(btn => {
+      btn.addEventListener("click", () => window.removerSerieAgenda(btn.dataset.bfRemoverSerie));
+    });
+  }
+
+  // Cartão de doses do dia dentro da aba ROTINA (funciona mesmo de madrugada para remédios!)
+  function renderizarPainelDosesRotina(hojeStr) {
+    const host = document.getElementById("pagina-rotina") || document.querySelector(".main");
+    if (!host) return;
+    const itens = obterDosesDoDia(hojeStr);
+
+    let painel = document.getElementById("painelDosesHoje");
+    if (!painel) {
+      painel = document.createElement("div");
+      painel.id = "painelDosesHoje";
+      painel.className = "bf-agenda-box";
+      const ref = document.getElementById("painelCentralCuidados") || host.querySelector("#painelPrevisao");
+      if (ref && ref.parentNode === host) {
+        host.insertBefore(painel, ref.nextSibling);
+      } else {
+        host.prepend(painel);
+      }
+    }
+
+    if (itens.length === 0) {
+      painel.style.display = "none";
+      return;
+    }
+
+    const feitas = itens.filter(i => i.info.dadoHora).length;
+    painel.style.display = "block";
+    painel.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+        <span class="etiqueta" style="margin:0;">DOSES E LEMBRETES DE HOJE</span>
+        <small style="font-weight:700; color:var(--azul-sereno);">${feitas}/${itens.length} concluída(s)</small>
+      </div>
+      <div class="bf-dose-lista">${renderizarItensDoseHtml(itens)}</div>
+    `;
+    conectarBotoesDose(painel);
+  }
+
+  function acharPaginaAgenda() {
+    return document.getElementById("pagina-agenda") || document.querySelector('[id^="pagina-"][id*="agenda"]');
+  }
+
+  // Cartão independente dentro da AGENDA (garante funcionamento mesmo se o form antigo mudar)
+  function renderizarPainelAgendaSeries() {
+    const pagAgenda = acharPaginaAgenda();
+    if (!pagAgenda) return;
+
+    let wrap = document.getElementById("bfPainelAgendaDosesWrap");
+    if (!wrap) {
+      wrap = document.createElement("div");
+      wrap.id = "bfPainelAgendaDosesWrap";
+      pagAgenda.prepend(wrap);
+
+      const det = document.createElement("details");
+      det.id = "bfCardAgendaDoses";
+      det.className = "bf-agenda-box";
+      det.innerHTML = `
+        <summary>
+          <span>+ Evento com repetição por dias / de X em X horas (remédios, Demais, Outro)</span>
+          <span style="color:var(--azul-sereno);">Abrir ▾</span>
+        </summary>
+        <div class="bf-form-grid">
+          <label class="bf-campo">
+            Para quem é:
+            <select id="bfQuem">
+              <option value="bebe">Bebê</option>
+              <option value="mae">Mamãe</option>
+              <option value="demais">Demais (família / geral)</option>
+              <option value="outro">Outro (anotar quem é)</option>
+            </select>
+          </label>
+          <label class="bf-campo" id="bfQuemOutroWrap" style="display:none;">
+            Quem é?
+            <input type="text" id="bfQuemOutro" placeholder="Ex.: Papai, Vovó...">
+          </label>
+          <label class="bf-campo bf-full">
+            Título do evento ou remédio:
+            <input type="text" id="bfTitulo" placeholder="Ex.: Antibiótico Amoxicilina">
+          </label>
+          <label class="bf-campo">
+            Data inicial:
+            <input type="date" id="bfDataIni" value="${hojeDataStr()}">
+          </label>
+          <label class="bf-campo">
+            Horário (1ª dose / evento):
+            <input type="time" id="bfHoraIni" value="${horaAtualStr()}">
+          </label>
+          <label class="bf-campo bf-full">
+            Repetição:
+            <select id="bfRep">
+              <option value="intervalo-horas">Por vários dias (de X em X horas — remédio)</option>
+              <option value="por-dias">Por vários dias (1 vez por dia)</option>
+              <option value="unico">Apenas uma vez</option>
+              <option value="semanal">Toda semana</option>
+              <option value="mensal">Todo mês</option>
+              <option value="anual">Todo ano</option>
+            </select>
+          </label>
+          <label class="bf-campo" id="bfDiasWrap">
+            Por quantos dias:
+            <input type="number" id="bfDias" min="1" max="60" value="5">
+          </label>
+          <label class="bf-campo" id="bfIntervaloWrap">
+            De quantas em quantas horas:
+            <select id="bfIntervaloPreset">
+              <option value="8">De 8 em 8 horas (3x/dia)</option>
+              <option value="6">De 6 em 6 horas (4x/dia)</option>
+              <option value="12">De 12 em 12 horas (2x/dia)</option>
+              <option value="4">De 4 em 4 horas (6x/dia)</option>
+              <option value="3">De 3 em 3 horas (8x/dia)</option>
+              <option value="custom">Outro intervalo...</option>
+            </select>
+          </label>
+          <label class="bf-campo bf-full" id="bfIntervaloCustomWrap" style="display:none;">
+            Intervalo personalizado (em horas):
+            <input type="number" id="bfIntervaloCustom" min="1" max="24" value="8">
+          </label>
+          <label class="bf-campo bf-full">
+            Observação (opcional):
+            <input type="text" id="bfObs" placeholder="Ex.: 5 ml após mamar">
+          </label>
+          <label class="bf-check-linha bf-full" id="bfLogRotinaWrap">
+            <input type="checkbox" id="bfLogRotina" checked>
+            <span>Ao marcar cada dose como dada, registrar também na linha do tempo da Rotina</span>
+          </label>
+          <div class="bf-preview-box bf-full" id="bfDosePreview"></div>
+          <div class="bf-full">
+            <button type="button" id="bfBtnSalvarSerie" class="btn-criar-evento" style="width:100%; justify-content:center; padding:11px;">
+              Adicionar na agenda e nos lembretes
+            </button>
+            <div id="bfFeedbackAgenda" class="bf-feedback-ok" style="display:none;"></div>
+          </div>
+        </div>
+      `;
+      wrap.appendChild(det);
+
+      const statusBox = document.createElement("div");
+      statusBox.id = "bfSeriesStatusBox";
+      wrap.appendChild(statusBox);
+
+      const elQuem = det.querySelector("#bfQuem");
+      const elQuemOutroWrap = det.querySelector("#bfQuemOutroWrap");
+      const elRep = det.querySelector("#bfRep");
+      const elDiasWrap = det.querySelector("#bfDiasWrap");
+      const elIntWrap = det.querySelector("#bfIntervaloWrap");
+      const elIntPreset = det.querySelector("#bfIntervaloPreset");
+      const elIntCustWrap = det.querySelector("#bfIntervaloCustomWrap");
+      const elIntCust = det.querySelector("#bfIntervaloCustom");
+      const elDias = det.querySelector("#bfDias");
+      const elData = det.querySelector("#bfDataIni");
+      const elHora = det.querySelector("#bfHoraIni");
+      const elLogWrap = det.querySelector("#bfLogRotinaWrap");
+      const elPrev = det.querySelector("#bfDosePreview");
+
+      function getIntVal() {
+        return elIntPreset.value === "custom" ? Number(elIntCust.value || 8) : Number(elIntPreset.value || 8);
+      }
+
+      function atualizarCamposCard() {
+        elQuemOutroWrap.style.display = elQuem.value === "outro" ? "flex" : "none";
+        const ehDias = elRep.value === "por-dias" || elRep.value === "intervalo-horas";
+        elDiasWrap.style.display = ehDias ? "flex" : "none";
+        elIntWrap.style.display = elRep.value === "intervalo-horas" ? "flex" : "none";
+        elIntCustWrap.style.display = elRep.value === "intervalo-horas" && elIntPreset.value === "custom" ? "flex" : "none";
+        elLogWrap.style.display = ehDias ? "flex" : "none";
+        elPrev.textContent = textoPreviewSerie(elData.value, elHora.value, elRep.value, elDias.value, getIntVal());
+      }
+
+      [elQuem, elRep, elIntPreset, elIntCust, elDias, elData, elHora].forEach(el => {
+        el.addEventListener("change", atualizarCamposCard);
+        el.addEventListener("input", atualizarCamposCard);
+      });
+      atualizarCamposCard();
+
+      det.querySelector("#bfBtnSalvarSerie").addEventListener("click", () => {
+        const res = criarEventosAgendaCustom({
+          quem: elQuem.value,
+          nomeOutro: det.querySelector("#bfQuemOutro").value,
+          titulo: det.querySelector("#bfTitulo").value,
+          dataInicio: elData.value,
+          horaInicio: elHora.value,
+          repeticao: elRep.value,
+          qtdDias: elDias.value,
+          intervaloHoras: getIntVal(),
+          obs: det.querySelector("#bfObs").value,
+          logRotina: det.querySelector("#bfLogRotina").checked
+        });
+        if (res) {
+          det.querySelector("#bfTitulo").value = "";
+          det.querySelector("#bfObs").value = "";
+          det.querySelector("#bfQuemOutro").value = "";
+          const fb = det.querySelector("#bfFeedbackAgenda");
+          fb.textContent = res.resumo;
+          fb.style.display = "block";
+          setTimeout(() => { fb.style.display = "none"; }, 4000);
+        }
+      });
+    }
+
+    const statusBox = document.getElementById("bfSeriesStatusBox");
+    if (!statusBox) return;
+    const hojeStr = hojeDataStr();
+    const dosesHoje = obterDosesDoDia(hojeStr);
+    const series = obterSeriesAtivas();
+
+    if (dosesHoje.length === 0 && series.length === 0) {
+      statusBox.innerHTML = "";
+      return;
+    }
+
+    let html = "";
+    if (dosesHoje.length > 0) {
+      const feitas = dosesHoje.filter(i => i.info.dadoHora).length;
+      html += `
+        <div class="bf-agenda-box">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span class="etiqueta" style="margin:0;">DOSES DE HOJE (INDIVIDUAIS)</span>
+            <small style="font-weight:700; color:var(--azul-sereno);">${feitas}/${dosesHoje.length} dada(s)</small>
+          </div>
+          <div class="bf-dose-lista">${renderizarItensDoseHtml(dosesHoje)}</div>
+        </div>
+      `;
+    }
+    if (series.length > 0) {
+      html += `
+        <div class="bf-agenda-box">
+          <span class="etiqueta">TRATAMENTOS / SÉRIES POR DIAS</span>
+          <div class="bf-dose-lista">
+            ${series.map(s => `
+              <div class="bf-serie-item">
+                <div>
+                  <strong>${esc(s.titulo)}</strong> (${labelQuem(s.quem)})<br>
+                  <small style="color:var(--cinza);">${esc(s.freq === "1x" ? "1x/dia" : `De ${s.freq} em ${s.freq}`)} • ${s.dias} dia(s) • ${formatarDataCurtaBR(s.dataIni)} a ${formatarDataCurtaBR(s.dataFim)} • <strong>${s.feitas}/${s.total}</strong></small>
+                </div>
+                <button type="button" class="bf-btn-mini perigo" data-bf-remover-serie="${esc(s.grupoId)}">Remover série</button>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      `;
+    }
+    statusBox.innerHTML = html;
+    conectarBotoesDose(statusBox);
+  }
+
+  // Adiciona Demais / Outro e Repetição por dias / X em X horas direto nos selects do formulário antigo
+  function melhorarFormularioOriginalAgenda() {
+    const pagAgenda = acharPaginaAgenda();
+    if (!pagAgenda) return;
+
+    const selects = [...pagAgenda.querySelectorAll("select")].filter(s => !s.closest("#bfPainelAgendaDosesWrap"));
+    const selQuem = selects.find(s => {
+      const t = [...s.options].map(o => o.textContent.toLowerCase());
+      return t.some(x => x.includes("beb")) && t.some(x => x.includes("mam"));
+    });
+    const selRep = selects.find(s => {
+      const t = [...s.options].map(o => o.textContent.toLowerCase());
+      const matches = ["uma vez", "seman", "mens", "mês", "ano", "anual"].filter(k => t.some(x => x.includes(k)));
+      return matches.length >= 2;
+    });
+
+    if (!selQuem && !selRep) return;
+
+    const container = (selRep || selQuem).closest("form") || (selRep || selQuem).closest(".card-config, section, div");
+    if (!container || container.dataset.bfEnhanced === "1") return;
+    container.dataset.bfEnhanced = "1";
+
+    let extraQuemDiv = null;
+    let extraQuemInput = null;
+    if (selQuem) {
+      if (![...selQuem.options].some(o => o.value === "demais")) {
+        selQuem.add(new Option("Demais", "demais"));
+      }
+      if (![...selQuem.options].some(o => o.value === "outro")) {
+        selQuem.add(new Option("Outro (anotar quem é)", "outro"));
+      }
+      extraQuemDiv = document.createElement("div");
+      extraQuemDiv.className = "bf-extra-inline";
+      extraQuemDiv.innerHTML = `<label class="bf-campo">Quem é?<input type="text" class="bf-orig-outro-nome" placeholder="Ex.: Papai, Vovó, Família..."></label>`;
+      selQuem.insertAdjacentElement("afterend", extraQuemDiv);
+      extraQuemInput = extraQuemDiv.querySelector("input");
+      selQuem.addEventListener("change", () => {
+        extraQuemDiv.classList.toggle("visivel", selQuem.value === "outro");
+      });
+    }
+
+    let extraRepDiv = null;
+    if (selRep) {
+      if (![...selRep.options].some(o => o.value === "por-dias")) {
+        selRep.add(new Option("Por vários dias (1x ao dia)", "por-dias"));
+      }
+      if (![...selRep.options].some(o => o.value === "intervalo-horas")) {
+        selRep.add(new Option("Por vários dias (de X em X horas)", "intervalo-horas"));
+      }
+      extraRepDiv = document.createElement("div");
+      extraRepDiv.className = "bf-extra-inline";
+      extraRepDiv.innerHTML = `
+        <label class="bf-campo">Por quantos dias?<input type="number" class="bf-orig-dias" min="1" max="60" value="5"></label>
+        <label class="bf-campo bf-orig-int-wrap">De quantas em quantas horas?<input type="number" class="bf-orig-int" min="1" max="24" value="8"></label>
+        <label class="bf-check-linha"><input type="checkbox" class="bf-orig-rot" checked><span>Registrar na Rotina ao dar cada dose</span></label>
+        <div class="bf-preview-box bf-orig-prev"></div>
+      `;
+      selRep.insertAdjacentElement("afterend", extraRepDiv);
+
+      const elOrigDias = extraRepDiv.querySelector(".bf-orig-dias");
+      const elOrigIntWrap = extraRepDiv.querySelector(".bf-orig-int-wrap");
+      const elOrigInt = extraRepDiv.querySelector(".bf-orig-int");
+      const elOrigPrev = extraRepDiv.querySelector(".bf-orig-prev");
+
+      function syncOrigRep() {
+        const ehDias = selRep.value === "por-dias" || selRep.value === "intervalo-horas";
+        extraRepDiv.classList.toggle("visivel", ehDias);
+        elOrigIntWrap.style.display = selRep.value === "intervalo-horas" ? "flex" : "none";
+        const dEl = container.querySelector('input[type="date"]');
+        const hEl = container.querySelector('input[type="time"]');
+        elOrigPrev.textContent = textoPreviewSerie(
+          dEl?.value || hojeDataStr(),
+          hEl?.value || horaAtualStr(),
+          selRep.value,
+          elOrigDias.value,
+          elOrigInt.value
+        );
+      }
+      selRep.addEventListener("change", syncOrigRep);
+      elOrigDias.addEventListener("input", syncOrigRep);
+      elOrigInt.addEventListener("input", syncOrigRep);
+    }
+
+    function tentarInterceptar(e) {
+      const qVal = selQuem ? selQuem.value : "bebe";
+      const rVal = selRep ? selRep.value : "unico";
+      const precisaInterceptar =
+        qVal === "demais" || qVal === "outro" || rVal === "por-dias" || rVal === "intervalo-horas";
+      if (!precisaInterceptar) return;
+
+      e.preventDefault();
+      e.stopImmediatePropagation();
+
+      const inputsTexto = [...container.querySelectorAll('input[type="text"], input:not([type])')].filter(
+        el => !el.closest(".bf-extra-inline")
+      );
+      const textarea = [...container.querySelectorAll("textarea")].find(el => !el.closest(".bf-extra-inline"));
+      const inputData = container.querySelector('input[type="date"]');
+      const inputHora = container.querySelector('input[type="time"]');
+
+      const res = criarEventosAgendaCustom({
+        quem: qVal,
+        nomeOutro: extraQuemInput ? extraQuemInput.value : "",
+        titulo: inputsTexto[0]?.value || "",
+        dataInicio: inputData?.value || hojeDataStr(),
+        horaInicio: inputHora?.value || "",
+        repeticao: rVal,
+        qtdDias: extraRepDiv?.querySelector(".bf-orig-dias")?.value || 5,
+        intervaloHoras: extraRepDiv?.querySelector(".bf-orig-int")?.value || 8,
+        obs: textarea?.value || inputsTexto[1]?.value || "",
+        logRotina: Boolean(extraRepDiv?.querySelector(".bf-orig-rot")?.checked)
+      });
+
+      if (res) {
+        if (inputsTexto[0]) inputsTexto[0].value = "";
+        if (inputsTexto[1]) inputsTexto[1].value = "";
+        if (textarea) textarea.value = "";
+        if (extraQuemInput) extraQuemInput.value = "";
+        if (selRep) selRep.value = "unico";
+        if (extraRepDiv) extraRepDiv.classList.remove("visivel");
+        if (extraQuemDiv) extraQuemDiv.classList.remove("visivel");
+        alert(res.resumo);
+      }
+    }
+
+    const form = container.tagName === "FORM" ? container : (selRep || selQuem).closest("form");
+    if (form) {
+      form.addEventListener("submit", tentarInterceptar, true);
+    } else {
+      const btnSalvar = [...container.querySelectorAll("button")].find(b =>
+        /criar|adicionar|salvar/i.test(b.textContent || "")
+      );
+      if (btnSalvar) btnSalvar.addEventListener("click", tentarInterceptar, true);
+    }
+  }
+
+  // Integra lembretes individuais por dose nas notificações (inclusive na madrugada se for remédio)
+  const gerarNotifAntesAgenda = window.gerarNotificacoesDoDia;
+  window.gerarNotificacoesDoDia = function (registrosHoje) {
+    const agora = new Date();
+    const hojeStr = dataLocal(agora);
+    renderizarPainelDosesRotina(hojeStr);
+
+    const dosesHoje = obterDosesDoDia(hojeStr);
+    const idsDosesHoje = new Set(dosesHoje.map(d => String(d.ev.id)));
+    const idsDosesAmanha = new Set(
+      (typeof compromissos !== "undefined" ? compromissos : [])
+        .filter(c => parseInfoDose(c))
+        .map(c => String(c.id))
+    );
+
+    let base = typeof gerarNotifAntesAgenda === "function" ? gerarNotifAntesAgenda(registrosHoje) : [];
+    base = base.filter(n => {
+      const idStr = String(n.id || "");
+      for (const did of idsDosesAmanha) {
+        if (idStr.endsWith(`-${did}`)) return false;
+      }
+      return true;
+    });
+
+    const alertasDoses = [];
+    for (const { ev, info } of dosesHoje) {
+      const st = statusDoseAgora(ev, info);
+      if (st === "atrasada") {
+        alertasDoses.push({
+          id: `notif-dose-${ev.id}`,
+          tipo: "alerta",
+          tag: "DOSE PENDENTE • ATRASADA",
+          icone: "capsula",
+          titulo: `${ev.titulo} — dose das ${ev.hora} (${info.num}/${info.total})`,
+          texto: `Ainda não marcada como dada.${limparTagsDoseObs(ev.obs) ? ` ${limparTagsDoseObs(ev.obs)}.` : ""} Toque em "Marcar dado" só nesta dose; as outras do dia seguem pendentes.`,
+          acaoLabel: "Ver doses de hoje",
+          acaoPagina: "rotina"
+        });
+      } else if (st === "proxima") {
+        alertasDoses.push({
+          id: `notif-dose-${ev.id}`,
+          tipo: "alerta",
+          tag: "HORA DA DOSE",
+          icone: "capsula",
+          titulo: `${ev.titulo} às ${ev.hora} (${info.num}/${info.total})`,
+          texto: `Dose prevista para agora/em breve.${limparTagsDoseObs(ev.obs) ? ` ${limparTagsDoseObs(ev.obs)}.` : ""} Marque apenas este horário depois de dar.`,
+          acaoLabel: "Ver doses de hoje",
+          acaoPagina: "rotina"
+        });
+      }
+    }
+
+    // Ignora duplicados se algum item já estiver em idsDosesHoje
+    return [...alertasDoses, ...base.filter(n => !idsDosesHoje.has(String(n.id || "")))];
+  };
+
+  // Re-renderiza o painel da Agenda sempre que a função original rodar
+  if (typeof window.renderizarAgenda === "function") {
+    const renderAgendaOriginal = window.renderizarAgenda;
+    window.renderizarAgenda = function () {
+      renderAgendaOriginal();
+      if (renderizandoExtraAgenda) return;
+      renderizandoExtraAgenda = true;
+      try {
+        melhorarFormularioOriginalAgenda();
+        renderizarPainelAgendaSeries();
+      } finally {
+        renderizandoExtraAgenda = false;
+      }
+    };
+  }
+
+  injetarEstilosAgendaDoses();
+  setTimeout(() => {
+    melhorarFormularioOriginalAgenda();
+    renderizarPainelAgendaSeries();
+    renderizarPainelDosesRotina(hojeDataStr());
+  }, 600);
+
+  // Reavalia horários das doses a cada 1 minuto (sem fechar edição aberta)
+  setInterval(() => {
+    if (typeof editandoRegistroId !== "undefined" && editandoRegistroId !== null) return;
+    if (obterDosesDoDia(hojeDataStr()).some(d => !d.info.dadoHora)) {
+      if (typeof atualizarTela === "function") atualizarTela();
+    }
+  }, 60000);
+})();
