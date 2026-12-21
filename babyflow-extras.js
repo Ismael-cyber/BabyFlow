@@ -1817,3 +1817,1042 @@ if (navigator.onLine) {
     }
   }, 60000);
 })();
+
+// ---------------------------------------------------------
+// EDIÇÃO COMPLETA DE DOSES/SÉRIES (MESMO JÁ DADAS)
+// + SOM RELAXANTE / RUÍDO BRANCO & TIMER DE RELAXAMENTO (OFFLINE)
+// ---------------------------------------------------------
+(function () {
+  const RE_DOSE = /\[DOSE:([a-z0-9]+):(\d+)\/(\d+):([^:\]]+):(\d+)d(:ROT)?\]/i;
+  const RE_DADO = /\[DADO:(\d{2}:\d{2})(?::(\d+))?\]/i;
+
+  function esc(txt) {
+    return typeof escaparHtmlSeguro === "function"
+      ? escaparHtmlSeguro(txt)
+      : String(txt || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+  }
+
+  function hojeStr() {
+    return typeof dataLocal === "function" ? dataLocal(new Date()) : new Date().toISOString().slice(0, 10);
+  }
+
+  function agoraHoraStr() {
+    return typeof formatarHora === "function" ? formatarHora(new Date()) : new Date().toTimeString().slice(0, 5);
+  }
+
+  function parseData(str) {
+    if (typeof parseDataLocal === "function") return parseDataLocal(str);
+    const [a, m, d] = String(str || hojeStr()).split("-").map(Number);
+    return new Date(a, (m || 1) - 1, d || 1, 0, 0, 0, 0);
+  }
+
+  function formatarDataBR(str) {
+    const p = String(str || "").split("-");
+    return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : str;
+  }
+
+  function formatarDataCurta(str) {
+    const p = String(str || "").split("-");
+    return p.length === 3 ? `${p[2]}/${p[1]}` : str;
+  }
+
+  function parseDoseInfo(ev) {
+    const obs = String(ev?.obs || "");
+    const m = obs.match(RE_DOSE);
+    if (!m) return null;
+    const md = obs.match(RE_DADO);
+    return {
+      grupoId: m[1],
+      num: Number(m[2]),
+      total: Number(m[3]),
+      freq: m[4],
+      dias: Number(m[5]),
+      logRotina: Boolean(m[6]),
+      dadoHora: md ? md[1] : null,
+      rotinaId: md && md[2] ? Number(md[2]) : 0
+    };
+  }
+
+  function extrairCamposObsDose(obsRaw) {
+    const semTags = String(obsRaw || "")
+      .replace(/\s*•?\s*\[DOSE:[^\]]+\]/gi, "")
+      .replace(/\s*•?\s*\[DADO:[^\]]+\]/gi, "")
+      .trim();
+    const partes = semTags ? semTags.split(/\s*•\s*/).filter(Boolean) : [];
+    let nomeOutro = "";
+    const notas = [];
+    for (const p of partes) {
+      const mPara = p.match(/^Para:\s*(.+)$/i);
+      if (mPara) {
+        const val = mPara[1].trim();
+        if (!/^Demais$/i.test(val) && !/^Outro$/i.test(val)) nomeOutro = val;
+      } else {
+        notas.push(p);
+      }
+    }
+    return { nomeOutro, notaLimpa: notas.join(" • ") };
+  }
+
+  function montarObsDose(info, quem, nomeOutro, notaLimpa, estaDada, horaDada, rotinaId) {
+    const partes = [];
+    const outroTrim = String(nomeOutro || "").trim();
+    if (quem === "outro" && outroTrim) {
+      partes.push(`Para: ${outroTrim}`);
+    } else if (quem === "demais") {
+      partes.push("Para: Demais");
+    } else if (quem === "outro") {
+      partes.push("Para: Outro");
+    }
+    if (notaLimpa && String(notaLimpa).trim()) {
+      partes.push(String(notaLimpa).trim());
+    }
+    const rotFlag = info.logRotina ? ":ROT" : "";
+    partes.push(`[DOSE:${info.grupoId}:${info.num}/${info.total}:${info.freq}:${info.dias}d${rotFlag}]`);
+    if (estaDada && horaDada) {
+      partes.push(`[DADO:${horaDada}:${rotinaId || 0}]`);
+    }
+    return partes.join(" • ");
+  }
+
+  function injetarEstilosExtrasV2() {
+    if (document.getElementById("bf-estilos-edit-som")) return;
+    const style = document.createElement("style");
+    style.id = "bf-estilos-edit-som";
+    style.textContent = `
+      .bf-acoes-inline {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .bf-modal-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 10002;
+        background: rgba(0, 0, 0, 0.58);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+      }
+      .bf-modal-overlay.aberto { display: flex; }
+      .bf-modal-card {
+        width: 100%;
+        max-width: 460px;
+        max-height: 88vh;
+        overflow-y: auto;
+        background: var(--card-bg, #FFFFFF);
+        color: var(--texto, #2C3A47);
+        border: 1.5px solid var(--borda-sutil, #C8BCAA);
+        border-radius: 18px;
+        padding: 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .bf-modal-card h3 {
+        margin: 0;
+        font-size: 16px;
+      }
+      .bf-modal-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 9px;
+      }
+      .bf-modal-grid .bf-full { grid-column: 1 / -1; }
+      @media (max-width: 480px) {
+        .bf-modal-grid { grid-template-columns: 1fr; }
+      }
+      .bf-serie-doses-scroll {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        max-height: 240px;
+        overflow-y: auto;
+        padding-right: 2px;
+        border-top: 1px solid var(--borda-sutil, #C8BCAA);
+        padding-top: 10px;
+      }
+      .bf-som-tabs {
+        display: flex;
+        gap: 6px;
+        margin-top: 10px;
+      }
+      .bf-som-tab {
+        flex: 1;
+        padding: 7px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--borda-sutil, #C8BCAA);
+        background: transparent;
+        color: var(--texto, #2C3A47);
+        font-size: 12.5px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .bf-som-tab.ativo {
+        background: var(--azul-sereno, #637B8B);
+        color: #FFFFFF;
+        border-color: var(--azul-sereno, #637B8B);
+      }
+      .bf-som-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 10px;
+      }
+      .bf-som-chip {
+        padding: 7px 11px;
+        border-radius: 999px;
+        border: 1px solid var(--borda-sutil, #C8BCAA);
+        background: var(--bg, #F5F1E8);
+        color: var(--texto, #2C3A47);
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .bf-som-chip.ativo {
+        background: var(--azul-suave, rgba(99, 123, 139, 0.16));
+        border-color: var(--azul-sereno, #637B8B);
+        color: var(--azul-sereno, #637B8B);
+      }
+      .bf-som-timer-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+        margin-top: 8px;
+      }
+      .bf-som-timer-btn {
+        padding: 5px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--borda-sutil, #C8BCAA);
+        background: transparent;
+        color: var(--texto, #2C3A47);
+        font-size: 11.5px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .bf-som-timer-btn.ativo {
+        background: var(--azul-sereno, #637B8B);
+        color: #FFFFFF;
+        border-color: var(--azul-sereno, #637B8B);
+      }
+      .bf-som-display {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-top: 10px;
+        padding: 10px 12px;
+        border-radius: 12px;
+        background: var(--bg, #F5F1E8);
+        border: 1px solid var(--borda-sutil, #C8BCAA);
+      }
+      .bf-som-countdown {
+        font-size: 20px;
+        font-weight: 800;
+        font-variant-numeric: tabular-nums;
+        color: var(--azul-sereno, #637B8B);
+      }
+      .bf-som-aviso {
+        margin-top: 10px;
+        font-size: 11.5px;
+        line-height: 1.45;
+        color: var(--cinza, #667);
+        background: var(--bg, #F5F1E8);
+        border-left: 3px solid var(--azul-sereno, #637B8B);
+        padding: 8px 10px;
+        border-radius: 8px;
+      }
+      .bf-resp-wrap {
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        padding: 16px 8px 6px;
+        text-align: center;
+      }
+      .bf-resp-wrap.visivel { display: flex; }
+      .bf-resp-circulo {
+        width: 104px;
+        height: 104px;
+        border-radius: 50%;
+        background: var(--azul-suave, rgba(99, 123, 139, 0.2));
+        border: 3px solid var(--azul-sereno, #637B8B);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 800;
+        font-size: 15px;
+        color: var(--azul-sereno, #637B8B);
+        transform: scale(0.76);
+        transition: transform 4s ease-in-out;
+      }
+      .bf-resp-circulo.inspirar { transform: scale(1.12); transition-duration: 4s; }
+      .bf-resp-circulo.segurar { transform: scale(1.12); transition-duration: 0.4s; }
+      .bf-resp-circulo.soltar { transform: scale(0.74); transition-duration: 6s; }
+      .bf-mini-player {
+        position: fixed;
+        left: 50%;
+        transform: translateX(-50%);
+        bottom: 78px;
+        z-index: 9900;
+        display: none;
+        align-items: center;
+        gap: 10px;
+        max-width: calc(100vw - 24px);
+        background: var(--azul-sereno, #637B8B);
+        color: #FFFFFF;
+        padding: 8px 12px 8px 14px;
+        border-radius: 999px;
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+        font-size: 12.5px;
+        font-weight: 700;
+      }
+      .bf-mini-player.ativo { display: flex; }
+      .bf-mini-player button {
+        border: none;
+        background: rgba(255, 255, 255, 0.22);
+        color: #FFFFFF;
+        border-radius: 999px;
+        padding: 5px 10px;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  // =========================================================
+  // PARTE 1: EDITAR DOSE INDIVIDUAL (MESMO JÁ DADA) E SÉRIE
+  // =========================================================
+  window.abrirEditorDoseAgenda = function (doseId) {
+    if (typeof compromissos === "undefined") return;
+    const ev = compromissos.find(c => String(c.id) === String(doseId));
+    if (!ev) return;
+    const info = parseDoseInfo(ev);
+    if (!info) return;
+
+    let modal = document.getElementById("bfModalEditarDose");
+    if (!modal) {
+      modal = document.createElement("div");
+      modal.id = "bfModalEditarDose";
+      modal.className = "bf-modal-overlay";
+      document.body.appendChild(modal);
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) modal.classList.remove("aberto");
+      });
+    }
+
+    const { nomeOutro, notaLimpa } = extrairCamposObsDose(ev.obs);
+    const jaDada = Boolean(info.dadoHora);
+
+    modal.innerHTML = `
+      <div class="bf-modal-card">
+        <span class="etiqueta" style="margin:0;">EDITAR DOSE ${info.num}/${info.total}</span>
+        <h3>${esc(ev.titulo)}</h3>
+        <div class="bf-modal-grid">
+          <label class="bf-campo bf-full">
+            Título do evento / remédio:
+            <input type="text" id="bfEdTitulo" value="${esc(ev.titulo)}">
+          </label>
+          <label class="bf-campo">
+            Para quem é:
+            <select id="bfEdQuem">
+              <option value="bebe" ${ev.quem === "bebe" ? "selected" : ""}>Bebê</option>
+              <option value="mae" ${ev.quem === "mae" ? "selected" : ""}>Mamãe</option>
+              <option value="demais" ${ev.quem === "demais" ? "selected" : ""}>Demais</option>
+              <option value="outro" ${ev.quem === "outro" ? "selected" : ""}>Outro</option>
+            </select>
+          </label>
+          <label class="bf-campo" id="bfEdOutroWrap" style="display:${ev.quem === "outro" ? "flex" : "none"};">
+            Quem é?
+            <input type="text" id="bfEdOutro" value="${esc(nomeOutro)}" placeholder="Ex.: Papai, Vovó...">
+          </label>
+          <label class="bf-campo">
+            Data prevista:
+            <input type="date" id="bfEdData" value="${esc(ev.data)}">
+          </label>
+          <label class="bf-campo">
+            Horário previsto:
+            <input type="time" id="bfEdHora" value="${esc(ev.hora || "")}">
+          </label>
+          <label class="bf-campo bf-full">
+            Observação:
+            <input type="text" id="bfEdObs" value="${esc(notaLimpa)}" placeholder="Ex.: 5 ml após mamar">
+          </label>
+          <label class="bf-check-linha bf-full">
+            <input type="checkbox" id="bfEdDada" ${jaDada ? "checked" : ""}>
+            <span>Esta dose já foi dada / concluída</span>
+          </label>
+          <label class="bf-campo bf-full" id="bfEdHoraDadaWrap" style="display:${jaDada ? "flex" : "none"};">
+            Horário em que foi realmente dado:
+            <input type="time" id="bfEdHoraDada" value="${esc(info.dadoHora || agoraHoraStr())}">
+          </label>
+        </div>
+        <div class="bf-acoes-inline" style="justify-content:flex-end; margin-top:6px;">
+          <button type="button" class="bf-btn-mini sec" id="bfEdCancelar">Cancelar</button>
+          <button type="button" class="bf-btn-mini" id="bfEdSalvar">Salvar alterações</button>
+        </div>
+      </div>
+    `;
+
+    const selQuem = modal.querySelector("#bfEdQuem");
+    const outroWrap = modal.querySelector("#bfEdOutroWrap");
+    const chkDada = modal.querySelector("#bfEdDada");
+    const horaDadaWrap = modal.querySelector("#bfEdHoraDadaWrap");
+
+    selQuem.addEventListener("change", () => {
+      outroWrap.style.display = selQuem.value === "outro" ? "flex" : "none";
+    });
+    chkDada.addEventListener("change", () => {
+      horaDadaWrap.style.display = chkDada.checked ? "flex" : "none";
+    });
+    modal.querySelector("#bfEdCancelar").addEventListener("click", () => {
+      modal.classList.remove("aberto");
+    });
+
+    modal.querySelector("#bfEdSalvar").addEventListener("click", () => {
+      const novoTitulo = modal.querySelector("#bfEdTitulo").value.trim();
+      const novoQuem = selQuem.value || "bebe";
+      const novoOutro = modal.querySelector("#bfEdOutro").value.trim();
+      const dataAntiga = ev.data;
+      const novaData = modal.querySelector("#bfEdData").value || dataAntiga;
+      const novaHora = modal.querySelector("#bfEdHora").value || "";
+      const novaNota = modal.querySelector("#bfEdObs").value.trim();
+      const agoraDada = chkDada.checked;
+      const novaHoraDada = (modal.querySelector("#bfEdHoraDada").value || agoraHoraStr()).slice(0, 5);
+
+      if (!novoTitulo) {
+        alert("Informe o título do evento ou remédio.");
+        return;
+      }
+
+      let rotinaId = info.rotinaId || 0;
+      if (agoraDada) {
+        if (rotinaId > 0 && typeof registros !== "undefined" && Array.isArray(registros)) {
+          const reg = registros.find(r => Number(r.id) === rotinaId);
+          if (reg) {
+            const dataReg = novaData !== dataAntiga ? novaData : (reg.data || novaData);
+            const [hh, mm] = novaHoraDada.split(":").map(Number);
+            const dtReg = parseData(dataReg);
+            dtReg.setHours(Number.isFinite(hh) ? hh : 0, Number.isFinite(mm) ? mm : 0, 0, 0);
+            reg.data = dataReg;
+            reg.horario = novaHoraDada;
+            reg.timestamp = dtReg.getTime();
+            reg.remedioNome = `${novoTitulo} (${novaHora || "dose"})`;
+            reg.obs = `${novoTitulo} • Dose ${info.num}/${info.total} (prevista ${novaHora || "--:--"})${novaNota ? ` • ${novaNota}` : ""}`;
+          }
+        } else if (info.logRotina && typeof registrar === "function") {
+          rotinaId = Date.now() + Math.floor(Math.random() * 999);
+          const [hh, mm] = novaHoraDada.split(":").map(Number);
+          const dtReg = parseData(novaData);
+          dtReg.setHours(Number.isFinite(hh) ? hh : 0, Number.isFinite(mm) ? mm : 0, 0, 0);
+          registrar("Vitamina / Remédio", {
+            idCustom: rotinaId,
+            dataCustom: dtReg,
+            remedioNomeCustom: `${novoTitulo} (${novaHora || "dose"})`,
+            obsCustom: `${novoTitulo} • Dose ${info.num}/${info.total} (prevista ${novaHora || "--:--"})${novaNota ? ` • ${novaNota}` : ""}`
+          });
+        }
+      } else {
+        if (rotinaId > 0 && typeof registros !== "undefined" && Array.isArray(registros)) {
+          registros = registros.filter(r => Number(r.id) !== rotinaId);
+        }
+        rotinaId = 0;
+      }
+
+      ev.titulo = novoTitulo;
+      ev.quem = novoQuem;
+      ev.data = novaData;
+      ev.hora = novaHora;
+      ev.obs = montarObsDose(info, novoQuem, novoOutro, novaNota, agoraDada, novaHoraDada, rotinaId);
+
+      if (typeof salvar === "function") salvar();
+      if (typeof atualizarTela === "function") atualizarTela();
+      modal.classList.remove("aberto");
+    });
+
+    modal.classList.add("aberto");
+  };
+
+  window.abrirEditorSerieAgenda = function (grupoId) {
+    if (typeof compromissos === "undefined") return;
+    const itensSerie = compromissos
+      .filter(c => parseDoseInfo(c)?.grupoId === grupoId)
+      .sort((a, b) => `${a.data} ${a.hora || ""}`.localeCompare(`${b.data} ${b.hora || ""}`));
+    if (itensSerie.length === 0) return;
+
+    let modal = document.getElementById("bfModalEditarSerie");
+    if (!modal) {
+      modal = document.createElement("div");
+      modal.id = "bfModalEditarSerie";
+      modal.className = "bf-modal-overlay";
+      document.body.appendChild(modal);
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) modal.classList.remove("aberto");
+      });
+    }
+
+    const primeiro = itensSerie[0];
+    const { nomeOutro, notaLimpa } = extrairCamposObsDose(primeiro.obs);
+
+    modal.innerHTML = `
+      <div class="bf-modal-card">
+        <span class="etiqueta" style="margin:0;">EDITAR SÉRIE (${itensSerie.length} DOSES)</span>
+        <h3>${esc(primeiro.titulo)}</h3>
+        <div class="bf-modal-grid">
+          <label class="bf-campo bf-full">
+            Título para todas as doses:
+            <input type="text" id="bfSerTitulo" value="${esc(primeiro.titulo)}">
+          </label>
+          <label class="bf-campo">
+            Para quem é:
+            <select id="bfSerQuem">
+              <option value="bebe" ${primeiro.quem === "bebe" ? "selected" : ""}>Bebê</option>
+              <option value="mae" ${primeiro.quem === "mae" ? "selected" : ""}>Mamãe</option>
+              <option value="demais" ${primeiro.quem === "demais" ? "selected" : ""}>Demais</option>
+              <option value="outro" ${primeiro.quem === "outro" ? "selected" : ""}>Outro</option>
+            </select>
+          </label>
+          <label class="bf-campo" id="bfSerOutroWrap" style="display:${primeiro.quem === "outro" ? "flex" : "none"};">
+            Quem é?
+            <input type="text" id="bfSerOutro" value="${esc(nomeOutro)}">
+          </label>
+          <label class="bf-campo bf-full">
+            Observação para todas as doses:
+            <input type="text" id="bfSerObs" value="${esc(notaLimpa)}">
+          </label>
+        </div>
+        <div class="bf-acoes-inline" style="justify-content:flex-end;">
+          <button type="button" class="bf-btn-mini sec" id="bfSerFechar">Fechar</button>
+          <button type="button" class="bf-btn-mini" id="bfSerAplicar">Aplicar a todas</button>
+        </div>
+        <div class="bf-serie-doses-scroll">
+          <small style="font-weight:700; color:var(--cinza);">Toque em Editar em qualquer dose (mesmo já feita):</small>
+          ${itensSerie.map(ev => {
+            const inf = parseDoseInfo(ev);
+            const stTxt = inf.dadoHora ? `Dado às ${inf.dadoHora}` : "Pendente";
+            return `
+              <div class="bf-serie-item">
+                <div>
+                  <strong>${formatarDataCurta(ev.data)} ${esc(ev.hora || "--:--")}</strong> • #${inf.num}/${inf.total}<br>
+                  <small style="color:${inf.dadoHora ? "#2E8B57" : "var(--cinza)"}; font-weight:600;">${esc(stTxt)}</small>
+                </div>
+                <button type="button" class="bf-btn-mini sec" data-bf-ser-edit="${esc(ev.id)}">Editar</button>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
+    `;
+
+    const selQuem = modal.querySelector("#bfSerQuem");
+    const outroWrap = modal.querySelector("#bfSerOutroWrap");
+    selQuem.addEventListener("change", () => {
+      outroWrap.style.display = selQuem.value === "outro" ? "flex" : "none";
+    });
+    modal.querySelector("#bfSerFechar").addEventListener("click", () => {
+      modal.classList.remove("aberto");
+    });
+
+    modal.querySelectorAll("[data-bf-ser-edit]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        modal.classList.remove("aberto");
+        window.abrirEditorDoseAgenda(btn.dataset.bfSerEdit);
+      });
+    });
+
+    modal.querySelector("#bfSerAplicar").addEventListener("click", () => {
+      const novoTitulo = modal.querySelector("#bfSerTitulo").value.trim();
+      if (!novoTitulo) {
+        alert("Informe o título.");
+        return;
+      }
+      const novoQuem = selQuem.value || "bebe";
+      const novoOutro = modal.querySelector("#bfSerOutro").value.trim();
+      const novaNota = modal.querySelector("#bfSerObs").value.trim();
+
+      for (const ev of itensSerie) {
+        const inf = parseDoseInfo(ev);
+        if (!inf) continue;
+        ev.titulo = novoTitulo;
+        ev.quem = novoQuem;
+        ev.obs = montarObsDose(inf, novoQuem, novoOutro, novaNota, Boolean(inf.dadoHora), inf.dadoHora, inf.rotinaId);
+        if (inf.rotinaId > 0 && typeof registros !== "undefined" && Array.isArray(registros)) {
+          const reg = registros.find(r => Number(r.id) === inf.rotinaId);
+          if (reg) {
+            reg.remedioNome = `${novoTitulo} (${ev.hora || "dose"})`;
+            reg.obs = `${novoTitulo} • Dose ${inf.num}/${inf.total} (prevista ${ev.hora || "--:--"})${novaNota ? ` • ${novaNota}` : ""}`;
+          }
+        }
+      }
+      if (typeof salvar === "function") salvar();
+      if (typeof atualizarTela === "function") atualizarTela();
+      modal.classList.remove("aberto");
+    });
+
+    modal.classList.add("aberto");
+  };
+
+  function injetarBotoesEditar() {
+    document.querySelectorAll(".bf-dose-item:not([data-bf-edit-ready])").forEach(item => {
+      item.setAttribute("data-bf-edit-ready", "1");
+      const btnAcao = item.querySelector("[data-bf-dar], [data-bf-desfazer]");
+      if (!btnAcao) return;
+      const doseId = btnAcao.dataset.bfDar || btnAcao.dataset.bfDesfazer;
+      if (!doseId) return;
+
+      const wrap = document.createElement("div");
+      wrap.className = "bf-acoes-inline";
+      const btnEdit = document.createElement("button");
+      btnEdit.type = "button";
+      btnEdit.className = "bf-btn-mini sec";
+      btnEdit.textContent = "Editar";
+      btnEdit.addEventListener("click", () => window.abrirEditorDoseAgenda(doseId));
+      btnAcao.parentNode.insertBefore(wrap, btnAcao);
+      wrap.appendChild(btnEdit);
+      wrap.appendChild(btnAcao);
+    });
+
+    document.querySelectorAll(".bf-serie-item:not([data-bf-edit-ready])").forEach(item => {
+      item.setAttribute("data-bf-edit-ready", "1");
+      const btnRem = item.querySelector("[data-bf-remover-serie]");
+      if (!btnRem) return;
+      const grupoId = btnRem.dataset.bfRemoverSerie;
+      if (!grupoId) return;
+
+      const wrap = document.createElement("div");
+      wrap.className = "bf-acoes-inline";
+      const btnEditSer = document.createElement("button");
+      btnEditSer.type = "button";
+      btnEditSer.className = "bf-btn-mini sec";
+      btnEditSer.textContent = "Editar série";
+      btnEditSer.addEventListener("click", () => window.abrirEditorSerieAgenda(grupoId));
+      btnRem.parentNode.insertBefore(wrap, btnRem);
+      wrap.appendChild(btnEditSer);
+      wrap.appendChild(btnRem);
+    });
+  }
+
+  // =========================================================
+  // PARTE 2: SOM RELAXANTE / RUÍDO BRANCO & RESPIRAÇÃO (OFFLINE)
+  // =========================================================
+  const SONS = [
+    { id: "branco", label: "Ruído branco" },
+    { id: "rosa", label: "Ruído rosa" },
+    { id: "marrom", label: "Ruído marrom" },
+    { id: "chuva", label: "Chuva suave" },
+    { id: "ventilador", label: "Ventilador" }
+  ];
+  const TIMERS_MIN = [5, 15, 30, 45, 60, 90, 0];
+
+  let audioCtx = null;
+  const buffersCache = {};
+  let tocando = false;
+  let somAtual = "marrom";
+  let timerMinutos = 30;
+  let volumePct = 35;
+  let fimTimerTs = 0;
+  let tickTimerId = null;
+  let playToken = 0;
+  let activeNodes = null;
+
+  let respInterval = null;
+  let respRodando = false;
+
+  function calcGain(pct) {
+    const n = Math.max(0, Math.min(100, Number(pct) || 0)) / 100;
+    return Math.max(0.0001, n * n * 0.65);
+  }
+
+  function gerarBufferRuido(ctx, tipo) {
+    const chave = `${tipo}-${ctx.sampleRate}`;
+    if (buffersCache[chave]) return buffersCache[chave];
+
+    const sr = ctx.sampleRate;
+    const len = sr * 4;
+    const fadeLen = Math.min(4096, Math.floor(len / 8));
+    const totalLen = len + fadeLen;
+    const raw = new Float32Array(totalLen);
+
+    if (tipo === "branco") {
+      for (let i = 0; i < totalLen; i++) raw[i] = Math.random() * 2 - 1;
+    } else if (tipo === "rosa" || tipo === "chuva") {
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      for (let i = 0; i < totalLen; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + w * 0.0555179;
+        b1 = 0.99332 * b1 + w * 0.0750759;
+        b2 = 0.96900 * b2 + w * 0.1538520;
+        b3 = 0.86650 * b3 + w * 0.3104856;
+        b4 = 0.55000 * b4 + w * 0.5329522;
+        b5 = -0.7616 * b5 - w * 0.0168980;
+        raw[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.06;
+        b6 = w * 0.115926;
+      }
+    } else {
+      let lastOut = 0;
+      for (let i = 0; i < totalLen; i++) {
+        const w = Math.random() * 2 - 1;
+        lastOut = (lastOut + 0.02 * w) / 1.02;
+        raw[i] = lastOut;
+      }
+    }
+
+    let maxAbs = 0;
+    for (let i = 0; i < totalLen; i++) {
+      const a = Math.abs(raw[i]);
+      if (a > maxAbs) maxAbs = a;
+    }
+    const norm = maxAbs > 0 ? 0.5 / maxAbs : 1;
+    for (let i = 0; i < totalLen; i++) raw[i] *= norm;
+
+    const buf = ctx.createBuffer(1, len, sr);
+    const out = buf.getChannelData(0);
+    for (let i = 0; i < fadeLen; i++) {
+      const t = i / fadeLen;
+      out[i] = raw[len + i] * (1 - t) + raw[i] * t;
+    }
+    for (let i = fadeLen; i < len; i++) {
+      out[i] = raw[i];
+    }
+
+    buffersCache[chave] = buf;
+    return buf;
+  }
+
+  function desligarNosAtivos(fadeSeg) {
+    if (!activeNodes || !audioCtx) {
+      activeNodes = null;
+      return;
+    }
+    const nos = activeNodes;
+    activeNodes = null;
+    const now = audioCtx.currentTime;
+    const dur = Math.max(0.15, fadeSeg || 0.4);
+    try {
+      nos.masterGain.gain.cancelScheduledValues(now);
+      nos.masterGain.gain.setValueAtTime(Math.max(0.0001, nos.masterGain.gain.value), now);
+      nos.masterGain.gain.linearRampToValueAtTime(0.0001, now + dur);
+    } catch {}
+    setTimeout(() => {
+      try { nos.source.stop(); } catch {}
+      try { if (nos.lfo) nos.lfo.stop(); } catch {}
+      try { nos.source.disconnect(); } catch {}
+      try { nos.filter.disconnect(); } catch {}
+      try { if (nos.modGain) nos.modGain.disconnect(); } catch {}
+      try { if (nos.lfo) nos.lfo.disconnect(); } catch {}
+      try { if (nos.lfoGain) nos.lfoGain.disconnect(); } catch {}
+      try { nos.masterGain.disconnect(); } catch {}
+    }, Math.round(dur * 1000) + 120);
+  }
+
+  function formatarContagem(msRestantes) {
+    const totalSeg = Math.max(0, Math.ceil(msRestantes / 1000));
+    const mm = Math.floor(totalSeg / 60);
+    const ss = totalSeg % 60;
+    return `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
+  }
+
+  function atualizarInterfaceSom() {
+    const labelSom = SONS.find(s => s.id === somAtual)?.label || "Som";
+    const textoTempo = !tocando
+      ? (timerMinutos > 0 ? `${String(timerMinutos).padStart(2, "0")}:00` : "∞")
+      : (timerMinutos > 0 && fimTimerTs ? formatarContagem(fimTimerTs - Date.now()) : "∞");
+
+    const cd = document.getElementById("bfSomCountdown");
+    if (cd) cd.textContent = textoTempo;
+
+    const st = document.getElementById("bfSomStatusTxt");
+    if (st) st.textContent = tocando ? `Tocando: ${labelSom}` : `Parado • ${labelSom}`;
+
+    const btnPlay = document.getElementById("bfBtnPlaySom");
+    if (btnPlay) btnPlay.textContent = tocando ? "Parar som" : "Iniciar som";
+
+    document.querySelectorAll(".bf-som-chip").forEach(el => {
+      el.classList.toggle("ativo", el.dataset.som === somAtual);
+    });
+    document.querySelectorAll(".bf-som-timer-btn").forEach(el => {
+      el.classList.toggle("ativo", Number(el.dataset.min) === timerMinutos);
+    });
+
+    const mini = document.getElementById("bfMiniPlayerSom");
+    if (mini) {
+      mini.classList.toggle("ativo", tocando);
+      const miniTxt = mini.querySelector("#bfMiniTxt");
+      if (miniTxt) miniTxt.textContent = `${labelSom} • ${textoTempo}`;
+    }
+  }
+
+  function pararSom(fadeSeg = 0.4) {
+    playToken++;
+    tocando = false;
+    fimTimerTs = 0;
+    if (tickTimerId) {
+      clearInterval(tickTimerId);
+      tickTimerId = null;
+    }
+    desligarNosAtivos(fadeSeg);
+    atualizarInterfaceSom();
+  }
+
+  function iniciarSom(tipo) {
+    if (tipo) somAtual = tipo;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) {
+      alert("Este navegador não suporta geração de áudio local.");
+      return;
+    }
+    if (!audioCtx) audioCtx = new AudioCtx();
+    if (audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
+    }
+
+    desligarNosAtivos(0.25);
+    if (tickTimerId) {
+      clearInterval(tickTimerId);
+      tickTimerId = null;
+    }
+
+    const myToken = ++playToken;
+    const source = audioCtx.createBufferSource();
+    source.buffer = gerarBufferRuido(audioCtx, somAtual);
+    source.loop = true;
+
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = "lowpass";
+    if (somAtual === "branco") { filter.frequency.value = 5000; filter.Q.value = 0.7; }
+    else if (somAtual === "rosa") { filter.frequency.value = 2800; filter.Q.value = 0.6; }
+    else if (somAtual === "chuva") { filter.frequency.value = 1600; filter.Q.value = 0.5; }
+    else if (somAtual === "ventilador") { filter.frequency.value = 320; filter.Q.value = 2.0; }
+    else { filter.frequency.value = 700; filter.Q.value = 0.7; }
+
+    const masterGain = audioCtx.createGain();
+    const now = audioCtx.currentTime;
+    masterGain.gain.setValueAtTime(0.0001, now);
+    masterGain.gain.linearRampToValueAtTime(calcGain(volumePct), now + 1.1);
+
+    let lfo = null;
+    let lfoGain = null;
+    let modGain = null;
+
+    source.connect(filter);
+    if (somAtual === "chuva") {
+      modGain = audioCtx.createGain();
+      modGain.gain.value = 0.85;
+      lfo = audioCtx.createOscillator();
+      lfo.type = "sine";
+      lfo.frequency.value = 0.08;
+      lfoGain = audioCtx.createGain();
+      lfoGain.gain.value = 0.14;
+      lfo.connect(lfoGain);
+      lfoGain.connect(modGain.gain);
+      filter.connect(modGain);
+      modGain.connect(masterGain);
+      lfo.start();
+    } else {
+      filter.connect(masterGain);
+    }
+    masterGain.connect(audioCtx.destination);
+    source.start();
+
+    activeNodes = { source, filter, masterGain, lfo, lfoGain, modGain };
+    tocando = true;
+    fimTimerTs = timerMinutos > 0 ? Date.now() + timerMinutos * 60000 : 0;
+    atualizarInterfaceSom();
+
+    tickTimerId = setInterval(() => {
+      if (myToken !== playToken || !tocando) {
+        clearInterval(tickTimerId);
+        tickTimerId = null;
+        return;
+      }
+      if (timerMinutos > 0 && fimTimerTs && Date.now() >= fimTimerTs) {
+        pararSom(6);
+        return;
+      }
+      atualizarInterfaceSom();
+    }, 1000);
+  }
+
+  function pararRespiracao() {
+    respRodando = false;
+    if (respInterval) {
+      clearTimeout(respInterval);
+      respInterval = null;
+    }
+    const c = document.getElementById("bfRespCirculo");
+    const t = document.getElementById("bfRespFaseTxt");
+    const b = document.getElementById("bfBtnResp");
+    if (c) { c.className = "bf-resp-circulo"; c.textContent = "4-4-6"; }
+    if (t) t.textContent = "Ritmo calmo: inspire por 4s, segure 4s e solte devagar por 6s.";
+    if (b) b.textContent = "Iniciar respiração";
+  }
+
+  function cicloRespiracao(etapa) {
+    if (!respRodando) return;
+    const c = document.getElementById("bfRespCirculo");
+    const t = document.getElementById("bfRespFaseTxt");
+    if (!c || !t) { pararRespiracao(); return; }
+
+    if (etapa === 0) {
+      c.className = "bf-resp-circulo inspirar";
+      c.textContent = "Inspire";
+      t.textContent = "Puxe o ar devagar pelo nariz (4 segundos)";
+      respInterval = setTimeout(() => cicloRespiracao(1), 4000);
+    } else if (etapa === 1) {
+      c.className = "bf-resp-circulo segurar";
+      c.textContent = "Segure";
+      t.textContent = "Mantenha suave por 4 segundos";
+      respInterval = setTimeout(() => cicloRespiracao(2), 4000);
+    } else {
+      c.className = "bf-resp-circulo soltar";
+      c.textContent = "Solte";
+      t.textContent = "Solte o ar bem devagar pela boca (6 segundos)";
+      respInterval = setTimeout(() => cicloRespiracao(0), 6000);
+    }
+  }
+
+  function garantirPainelSom() {
+    const host = document.getElementById("pagina-rotina") || document.querySelector(".main");
+    if (!host || document.getElementById("bfCardSomRelaxante")) return;
+
+    const det = document.createElement("details");
+    det.id = "bfCardSomRelaxante";
+    det.className = "bf-agenda-box";
+    det.innerHTML = `
+      <summary>
+        <span>Som relaxante / Ruído branco & timer (teste offline)</span>
+        <span style="color:var(--azul-sereno);">Abrir ▾</span>
+      </summary>
+      <div class="bf-som-tabs">
+        <button type="button" class="bf-som-tab ativo" data-tab="som">Ruído branco</button>
+        <button type="button" class="bf-som-tab" data-tab="resp">Respiração calma</button>
+      </div>
+
+      <div id="bfAbaSom">
+        <div class="bf-som-chips">
+          ${SONS.map(s => `<button type="button" class="bf-som-chip" data-som="${s.id}">${esc(s.label)}</button>`).join("")}
+        </div>
+        <div class="bf-som-timer-row">
+          <small style="font-weight:700; color:var(--cinza);">Timer:</small>
+          ${TIMERS_MIN.map(m => `<button type="button" class="bf-som-timer-btn" data-min="${m}">${m === 0 ? "Contínuo" : `${m} min`}</button>`).join("")}
+        </div>
+        <label class="bf-campo" style="margin-top:10px;">
+          Volume no app: <span id="bfVolLabel">${volumePct}%</span>
+          <input type="range" id="bfSomVolume" min="5" max="100" step="1" value="${volumePct}">
+        </label>
+        <div class="bf-som-display">
+          <div>
+            <div class="bf-som-countdown" id="bfSomCountdown">30:00</div>
+            <small id="bfSomStatusTxt" style="color:var(--cinza); font-weight:600;">Parado</small>
+          </div>
+          <button type="button" id="bfBtnPlaySom" class="btn-criar-evento" style="padding:9px 16px;">Iniciar som</button>
+        </div>
+        <div class="bf-som-aviso">
+          <strong>Uso seguro:</strong> deixe o som baixo (cerca de 50 dB ou menos no berço, nível de chuva leve ou geladeira silenciosa) e mantenha o aparelho longe do berço (referência prática: ~2 m, nunca dentro nem na grade). Prefira usar com timer.
+        </div>
+      </div>
+
+      <div id="bfAbaResp" class="bf-resp-wrap">
+        <div id="bfRespCirculo" class="bf-resp-circulo">4-4-6</div>
+        <small id="bfRespFaseTxt" style="color:var(--cinza); font-weight:600;">Ritmo calmo: inspire por 4s, segure 4s e solte devagar por 6s.</small>
+        <button type="button" id="bfBtnResp" class="bf-btn-mini">Iniciar respiração</button>
+      </div>
+    `;
+
+    const ref =
+      document.getElementById("painelDosesHoje") ||
+      document.getElementById("painelCentralCuidados") ||
+      host.querySelector("#painelPrevisao");
+    if (ref && ref.parentNode === host) {
+      host.insertBefore(det, ref.nextSibling);
+    } else {
+      host.appendChild(det);
+    }
+
+    // Mini player flutuante (visível só enquanto o som estiver tocando)
+    if (!document.getElementById("bfMiniPlayerSom")) {
+      const mini = document.createElement("div");
+      mini.id = "bfMiniPlayerSom";
+      mini.className = "bf-mini-player";
+      mini.innerHTML = `<span id="bfMiniTxt">Som</span><button type="button" id="bfMiniStop">Parar</button>`;
+      document.body.appendChild(mini);
+      mini.querySelector("#bfMiniStop").addEventListener("click", () => pararSom(0.4));
+    }
+
+    det.querySelectorAll(".bf-som-tab").forEach(tab => {
+      tab.addEventListener("click", () => {
+        const ehSom = tab.dataset.tab === "som";
+        det.querySelectorAll(".bf-som-tab").forEach(t => t.classList.toggle("ativo", t === tab));
+        det.querySelector("#bfAbaSom").style.display = ehSom ? "block" : "none";
+        det.querySelector("#bfAbaResp").classList.toggle("visivel", !ehSom);
+      });
+    });
+
+    det.querySelectorAll(".bf-som-chip").forEach(chip => {
+      chip.addEventListener("click", () => {
+        somAtual = chip.dataset.som;
+        if (tocando) iniciarSom(somAtual);
+        else atualizarInterfaceSom();
+      });
+    });
+
+    det.querySelectorAll(".bf-som-timer-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        timerMinutos = Number(btn.dataset.min);
+        if (tocando) fimTimerTs = timerMinutos > 0 ? Date.now() + timerMinutos * 60000 : 0;
+        atualizarInterfaceSom();
+      });
+    });
+
+    det.querySelector("#bfSomVolume").addEventListener("input", (e) => {
+      volumePct = Number(e.target.value);
+      det.querySelector("#bfVolLabel").textContent = `${volumePct}%`;
+      if (activeNodes && audioCtx && tocando) {
+        activeNodes.masterGain.gain.setTargetAtTime(calcGain(volumePct), audioCtx.currentTime, 0.08);
+      }
+    });
+
+    det.querySelector("#bfBtnPlaySom").addEventListener("click", () => {
+      if (tocando) pararSom(0.5);
+      else iniciarSom(somAtual);
+    });
+
+    det.querySelector("#bfBtnResp").addEventListener("click", () => {
+      if (respRodando) {
+        pararRespiracao();
+      } else {
+        respRodando = true;
+        det.querySelector("#bfBtnResp").textContent = "Parar respiração";
+        cicloRespiracao(0);
+      }
+    });
+
+    atualizarInterfaceSom();
+  }
+
+  // Inicialização e observador leve para manter os botões Editar sempre presentes
+  injetarEstilosExtrasV2();
+  injetarBotoesEditar();
+  garantirPainelSom();
+
+  const observer = new MutationObserver(() => {
+    if (document.querySelector(".bf-dose-item:not([data-bf-edit-ready]), .bf-serie-item:not([data-bf-edit-ready])")) {
+      injetarBotoesEditar();
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+
+  setTimeout(() => {
+    injetarBotoesEditar();
+    garantirPainelSom();
+  }, 900);
+})();
