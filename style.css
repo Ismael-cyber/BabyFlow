@@ -3619,3 +3619,124 @@ body.nao-autenticado .mobile-header {
   color: var(--azul-sereno);
   font-weight: 600;
 }
+/* ==========================================
+   EXTRAS: OFFLINE, DATA, TROCA CRONO E CUIDADOS
+   ========================================== */
+.editor-linha-campos {
+  flex-wrap: wrap;
+}
+
+.banner-offline {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 9998;
+  background: #C0392B;
+  color: #FFFFFF;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 12px;
+}
+
+.banner-offline.oculto {
+  display: none;
+}
+
+.modal-offline-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  background: rgba(0, 0, 0, 0.55);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+
+.modal-offline-card {
+  width: 100%;
+  max-width: 440px;
+  background: var(--card-bg, #FFFFFF);
+  color: var(--texto, #2C3A47);
+  border: 1.5px solid var(--borda-sutil, #C8BCAA);
+  border-radius: 18px;
+  padding: 20px;
+  max-height: 85vh;
+  overflow-y: auto;
+}
+
+.resumo-offline-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.resumo-offline-chips span {
+  background: var(--azul-suave);
+  color: var(--azul-sereno);
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.lista-offline-resumo {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  border-top: 1px solid var(--borda-sutil);
+  padding-top: 10px;
+}
+
+.btn-trocar-crono {
+  background: transparent;
+  border: 1px dashed var(--azul-sereno);
+  color: var(--azul-sereno);
+  padding: 6px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.central-cuidados-box {
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.cuidado-card {
+  background: var(--card-bg);
+  border: 1px solid var(--borda-sutil);
+  border-left: 4px solid var(--azul-sereno);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  color: var(--texto);
+}
+
+.cuidado-card.alerta {
+  border-left-color: #C0392B;
+}
+
+.cuidado-card.vacina {
+  border-left-color: #6D96A6;
+}
+
+.cuidado-card.clima {
+  border-left-color: #D48A29;
+}
+
+.cuidado-card p {
+  margin: 5px 0 0;
+  line-height: 1.45;
+}
+
+.cuidado-card summary {
+  cursor: pointer;
+  list-style: none;
+}

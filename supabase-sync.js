@@ -106,6 +106,7 @@ function injetarCardContaConfig(email, codigoConvite) {
 // CARREGAMENTO E PERSISTÊNCIA NO POSTGRES
 // ==========================================
 async function carregarDadosDoBanco() {
+  if (window.sincronizandoOffline) return;
   if (!familiaIdAtual) return;
   sincronizandoRemoto = true;
 
@@ -227,6 +228,7 @@ let persistenciaEmAndamento = 0;
 let ignorarRealtimeAte = 0;
 
 async function persistirTudoNoSupabase() {
+  if (!navigator.onLine || window.sincronizandoOffline) return;
   if (!familiaIdAtual || sincronizandoRemoto) return;
 
   persistenciaEmAndamento++;

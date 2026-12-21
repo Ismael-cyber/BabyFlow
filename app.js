@@ -280,6 +280,7 @@ function atualizarInterfaceClima() {
 }
 
 const iconesEventos = {
+  "Troca de roupa": "fralda",
   "Mamou": "mamadeira",
   "Dormiu": "lua",
   "Soneca": "soneca",
@@ -298,6 +299,7 @@ const iconesEventos = {
 };
 
 const opcoesEventosEdicao = [
+  "Troca de roupa",
   "Mamou",
   "Dormiu",
   "Acordou",
@@ -1964,6 +1966,12 @@ function atualizarCronometroVisual() {
       boxExtra.style.display = "flex";
       boxExtra.style.flexWrap = "wrap";
       boxExtra.style.gap = "8px";
+      if (boxExtra) {
+  const btnTrocarHtml = cronoAtual.tipo === "Mamou"
+    ? `<button type="button" class="btn-trocar-crono" onclick="trocarCategoriaCronometro('Soneca')">Trocar para Soneca</button>`
+    : `<button type="button" class="btn-trocar-crono" onclick="trocarCategoriaCronometro('Mamou')">Trocar para Mamada</button>`;
+  boxExtra.insertAdjacentHTML("beforeend", btnTrocarHtml);
+}
 
       if (cronoAtual.tipo === "Mamou") {
         const opcoes = ["", ...opcoesMamaLista];
@@ -1993,6 +2001,47 @@ function atualizarCronometroVisual() {
   const min = String(Math.floor(diffSeg / 60)).padStart(2, "0");
   const seg = String(diffSeg % 60).padStart(2, "0");
   document.getElementById("cronoDisplay").textContent = `${min}:${seg}`;
+}
+function trocarCategoriaCronometro(novoTipo) {
+  if (!cronoAtual || cronoAtual.tipo === novoTipo) return;
+
+  const obsAtualEl = document.getElementById("inputObsCrono");
+  if (obsAtualEl) cronoAtual.obs = obsAtualEl.value.trim();
+
+  const inicioOriginal = cronoAtual.inicio;
+  const inicioDate = new Date(inicioOriginal);
+
+  if (cronoAtual.tipo === "Soneca" && novoTipo === "Mamou") {
+    if (cronoAtual.dormiuId) {
+      registros = registros.filter(r => r.id !== cronoAtual.dormiuId);
+    }
+    cronoAtual.dormiuId = null;
+    cronoAtual.localSono = "";
+    cronoAtual.tipo = "Mamou";
+    cronoAtual.mama = cronoAtual.mama || "";
+    cronoAtual.ml = cronoAtual.ml || "";
+  } else if (cronoAtual.tipo === "Mamou" && novoTipo === "Soneca") {
+    const dormiuId = inicioOriginal + Math.floor(Math.random() * 999);
+    const tipoSonoLabel = ehHorarioNoturno(inicioDate) ? "Sono noturno" : "Soneca";
+    cronoAtual.tipo = "Soneca";
+    cronoAtual.mama = "";
+    cronoAtual.ml = "";
+    cronoAtual.dormiuId = dormiuId;
+    cronoAtual.localSono = cronoAtual.localSono || "";
+
+    registrar("Dormiu", {
+      idCustom: dormiuId,
+      dataCustom: inicioDate,
+      tipoSonoCustom: tipoSonoLabel,
+      localSonoCustom: cronoAtual.localSono,
+      obsCustom: cronoAtual.localSono ? `${tipoSonoLabel} • ${cronoAtual.localSono}` : tipoSonoLabel
+    });
+  }
+
+  ultimoEstadoCronoRenderizado = null;
+  salvar();
+  atualizarCronometroVisual();
+  atualizarTela();
 }
 
 let finalizandoCronoLock = false;
@@ -2546,18 +2595,21 @@ function salvarEdicaoRegistro(id) {
   const inputDuracao = document.getElementById(`input-duracao-${id}`);
   const inputObs = document.getElementById(`input-obs-${id}`);
 
-  if (!inputHora || !/^\d{2}:\d{2}$/.test(inputHora.value)) return;
+  const inputData = document.getElementById(`input-data-${id}`);
+if (!inputHora || !/^\d{2}:\d{2}$/.test(inputHora.value)) return;
 
-  const reg = registros.find(r => r.id === id);
-  if (!reg) return;
+const reg = registros.find(r => r.id === id);
+if (!reg) return;
 
-  const tsFimAntigo = reg.timestamp || reg.id;
-  const duracaoAntiga = Number(reg.duracaoMinutos) || 0;
-  const horaMudou = reg.horario !== inputHora.value;
+const tsFimAntigo = reg.timestamp || reg.id;
+const duracaoAntiga = Number(reg.duracaoMinutos) || 0;
+const novaDataStr = (inputData && /^\d{4}-\d{2}-\d{2}$/.test(inputData.value)) ? inputData.value : reg.data;
+const dataMudou = reg.data !== novaDataStr;
+const horaMudou = reg.horario !== inputHora.value || dataMudou;
 
-  const [hh, mm] = inputHora.value.split(":").map(Number);
-  const dataBase = new Date(tsFimAntigo);
-  dataBase.setHours(hh, mm, 0, 0);
+const [hh, mm] = inputHora.value.split(":").map(Number);
+const dataBase = parseDataLocal(novaDataStr);
+dataBase.setHours(hh, mm, 0, 0);
 
   const temInputDuracao = inputDuracao && inputDuracao.value !== "";
   const duracaoDigitada = temInputDuracao ? Math.max(0, Number(inputDuracao.value)) : duracaoAntiga;
@@ -2713,6 +2765,7 @@ function montarListaRegistros(lista) {
               <select id="input-evento-${r.id}" title="Tipo de evento">
                 ${opcoesEventosEdicao.map(ev => `<option value="${ev}" ${r.evento === ev ? "selected" : ""}>${ev}</option>`).join("")}
               </select>
+              <input type="date" id="input-data-${r.id}" value="${r.data}">
               <input type="time" id="input-hora-${r.id}" value="${r.horario}">
               ${extraEdicaoHtml}
               ${(r.evento === "Mamou" || r.evento === "Dormiu") ? `<input type="number" id="input-duracao-${r.id}" min="0" max="720" value="${r.duracaoMinutos || ""}" placeholder="min">` : ""}
