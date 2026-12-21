@@ -764,3 +764,107 @@ atualizarBadgeOffline();
 if (navigator.onLine) {
   setTimeout(sincronizarFilaOfflineESeguir, 4000);
 }
+
+// ---------------------------------------------------------
+// BOTÃO DE TROCAR CATEGORIA DO CRONÔMETRO (MAMADA <-> SONECA)
+// ---------------------------------------------------------
+(function () {
+  window.trocarCategoriaCronometro = function (novoTipo) {
+    if (typeof cronoAtual === "undefined" || !cronoAtual || cronoAtual.tipo === novoTipo) return;
+
+    const obsAtualEl = document.getElementById("inputObsCrono");
+    if (obsAtualEl) cronoAtual.obs = obsAtualEl.value.trim();
+
+    const inicioOriginal = cronoAtual.inicio;
+    const inicioDate = new Date(inicioOriginal);
+
+    if (cronoAtual.tipo === "Soneca" && novoTipo === "Mamou") {
+      if (cronoAtual.dormiuId && Array.isArray(registros)) {
+        registros = registros.filter(r => r.id !== cronoAtual.dormiuId);
+      }
+      cronoAtual.dormiuId = null;
+      cronoAtual.localSono = "";
+      cronoAtual.tipo = "Mamou";
+      cronoAtual.mama = cronoAtual.mama || "";
+      cronoAtual.ml = cronoAtual.ml || "";
+    } else if (cronoAtual.tipo === "Mamou" && novoTipo === "Soneca") {
+      const dormiuId = Date.now() + Math.floor(Math.random() * 999);
+      const tipoSonoLabel = typeof ehHorarioNoturno === "function" && ehHorarioNoturno(inicioDate)
+        ? "Sono noturno"
+        : "Soneca";
+      cronoAtual.tipo = "Soneca";
+      cronoAtual.mama = "";
+      cronoAtual.ml = "";
+      cronoAtual.dormiuId = dormiuId;
+      cronoAtual.localSono = cronoAtual.localSono || "";
+
+      if (typeof registrar === "function") {
+        registrar("Dormiu", {
+          idCustom: dormiuId,
+          dataCustom: inicioDate,
+          tipoSonoCustom: tipoSonoLabel,
+          localSonoCustom: cronoAtual.localSono,
+          obsCustom: cronoAtual.localSono ? `${tipoSonoLabel} • ${cronoAtual.localSono}` : tipoSonoLabel
+        });
+      }
+    }
+
+    if (typeof ultimoEstadoCronoRenderizado !== "undefined") {
+      ultimoEstadoCronoRenderizado = null;
+    }
+    if (typeof salvar === "function") salvar();
+    if (typeof atualizarCronometroVisual === "function") atualizarCronometroVisual();
+    garantirBotaoTrocarCrono();
+    if (typeof atualizarTela === "function") atualizarTela();
+  };
+
+  function garantirBotaoTrocarCrono() {
+    if (typeof cronoAtual === "undefined" || !cronoAtual) return;
+
+    const boxExtra = document.getElementById("cronoMamaContainer");
+    const boxAtivo = document.getElementById("cronometroAtivo");
+    const container = boxExtra || boxAtivo;
+    if (!container) return;
+
+    const destino = cronoAtual.tipo === "Mamou" ? "Soneca" : "Mamou";
+    const rotulo = cronoAtual.tipo === "Mamou" ? "Trocar para Soneca" : "Trocar para Mamada";
+
+    // Evita criar botão duplicado se o app.js já tiver inserido um
+    const btnExistente = container.querySelector(".btn-trocar-crono");
+    if (btnExistente) {
+      if (btnExistente.id === "btnTrocarCategoriaAuto" && btnExistente.dataset.destino !== destino) {
+        btnExistente.dataset.destino = destino;
+        btnExistente.textContent = rotulo;
+      }
+      return;
+    }
+
+    container.style.flexWrap = "wrap";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = "btnTrocarCategoriaAuto";
+    btn.className = "btn-trocar-crono";
+    btn.dataset.destino = destino;
+    btn.textContent = rotulo;
+    btn.style.cssText = "width:100%; margin-top:6px; padding:8px 12px; border-radius:999px; border:1.5px dashed var(--azul-sereno, #637B8B); background:var(--azul-suave, rgba(99,123,139,0.12)); color:var(--azul-sereno, #637B8B); font-size:12.5px; font-weight:700; cursor:pointer;";
+    btn.addEventListener("click", () => {
+      window.trocarCategoriaCronometro(btn.dataset.destino);
+    });
+
+    container.appendChild(btn);
+  }
+
+  window.garantirBotaoTrocarCrono = garantirBotaoTrocarCrono;
+
+  if (typeof window.atualizarCronometroVisual === "function") {
+    const atualizarCronoOriginal = window.atualizarCronometroVisual;
+    window.atualizarCronometroVisual = function () {
+      atualizarCronoOriginal();
+      garantirBotaoTrocarCrono();
+    };
+  }
+
+  // Garante o botão mesmo se o cronômetro já estava rodando ao abrir o app
+  setInterval(garantirBotaoTrocarCrono, 800);
+  garantirBotaoTrocarCrono();
+})();
